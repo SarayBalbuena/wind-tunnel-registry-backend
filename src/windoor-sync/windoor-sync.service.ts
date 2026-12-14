@@ -120,6 +120,33 @@ export class WindoorSyncService {
     };
   }
 
+  /**
+   * An alias is free text, so it must not be another account's full name:
+   * it would show that person's flights to someone else. Aliases already saved
+   * are left alone so nobody is locked out of their own settings.
+   */
+  private async assertAliasesAreNotOtherAccounts(
+    userId: string,
+    user: { windoorAliases?: string[] },
+    aliases: string[],
+  ) {
+    const saved = new Set((user.windoorAliases ?? []).map(normalizeName));
+    const added = aliases.filter((alias) => !saved.has(normalizeName(alias)));
+    if (added.length === 0) return;
+
+    const taken = new Set(
+      (await this.usersService.findOtherDisplayNames(userId)).map(
+        normalizeName,
+      ),
+    );
+    const clash = added.find((alias) => taken.has(normalizeName(alias)));
+    if (clash) {
+      throw new BadRequestException(
+        `The alias "${clash}" is the name of another account`,
+      );
+    }
+  }
+
   async updateSettings(
     userId: string,
     dto: UpdateSyncSettingsDto,
@@ -157,6 +184,8 @@ export class WindoorSyncService {
     };
     const aliases =
       dto.aliases === undefined ? undefined : normalizeNames(dto.aliases);
+    if (aliases)
+      await this.assertAliasesAreNotOtherAccounts(userId, user, aliases);
     const source = {
       displayName: user.displayName,
       ...profile,

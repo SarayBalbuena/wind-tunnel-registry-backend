@@ -75,6 +75,16 @@ export class UsersService implements OnModuleInit {
     return this.userModel.find({ 'windoorNames.0': { $exists: true } }).exec();
   }
 
+  /** Display names of every other account, to keep aliases from borrowing them. */
+  async findOtherDisplayNames(userId: string): Promise<string[]> {
+    const others = await this.userModel
+      .find({ _id: { $ne: userId } })
+      .select('displayName')
+      .lean()
+      .exec();
+    return others.map((other) => other.displayName).filter(Boolean);
+  }
+
   /** Saves the profile and sync choices. An empty string clears a profile name. */
   async updateWindoorSettings(
     userId: string,

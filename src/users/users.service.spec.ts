@@ -75,6 +75,23 @@ describe('UsersService', () => {
     });
   });
 
+  describe('findOtherDisplayNames', () => {
+    it('lists the display names of every account but the given one', async () => {
+      const chain = {
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: () =>
+          Promise.resolve([{ displayName: 'Sam Torres' }, { displayName: '' }]),
+      };
+      userModel.find.mockReturnValue(chain);
+
+      const names = await service.findOtherDisplayNames('user-1');
+
+      expect(userModel.find).toHaveBeenCalledWith({ _id: { $ne: 'user-1' } });
+      expect(names).toEqual(['Sam Torres']);
+    });
+  });
+
   describe('updateWindoorSettings', () => {
     it('sets the values and clears the empty ones', async () => {
       userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));

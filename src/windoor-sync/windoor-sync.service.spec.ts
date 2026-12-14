@@ -25,6 +25,7 @@ describe('WindoorSyncService', () => {
   const users = {
     findById: vi.fn(),
     findWithWindoorNames: vi.fn(),
+    findOtherDisplayNames: vi.fn(),
     updateWindoorSettings: vi.fn(),
   };
 
@@ -52,6 +53,7 @@ describe('WindoorSyncService', () => {
     vi.resetAllMocks();
     users.findById.mockResolvedValue(trusting);
     users.findWithWindoorNames.mockResolvedValue([]);
+    users.findOtherDisplayNames.mockResolvedValue([]);
     client.isConfigured.mockReturnValue(true);
     client.fetchDay.mockResolvedValue(EMPTY_PAGE);
 
@@ -472,6 +474,37 @@ describe('WindoorSyncService', () => {
           origin: 'ALIAS',
           verified: false,
         });
+      });
+
+      it("refuses an alias that is another account's name", async () => {
+        users.findOtherDisplayNames.mockResolvedValue(['Sam Torres']);
+
+        await expect(
+          service.updateSettings(userId, { aliases: ['sam  torres'] }),
+        ).rejects.toThrow(/another account/);
+        expect(users.updateWindoorSettings).not.toHaveBeenCalled();
+      });
+
+      it('lets an alias that is only part of another name through', async () => {
+        users.findOtherDisplayNames.mockResolvedValue(['Sam Torres']);
+        users.updateWindoorSettings.mockResolvedValue(trusting);
+
+        await service.updateSettings(userId, { aliases: ['Sam'] });
+
+        expect(users.updateWindoorSettings).toHaveBeenCalled();
+      });
+
+      it('does not recheck aliases that were already saved', async () => {
+        users.findById.mockResolvedValue({
+          ...trusting,
+          windoorAliases: ['Sam Torres'],
+        });
+        users.findOtherDisplayNames.mockResolvedValue(['Sam Torres']);
+        users.updateWindoorSettings.mockResolvedValue(trusting);
+
+        await service.updateSettings(userId, { aliases: ['Sam Torres'] });
+
+        expect(users.updateWindoorSettings).toHaveBeenCalled();
       });
 
       it('drops a saved alias from the names when the alias is removed', async () => {
