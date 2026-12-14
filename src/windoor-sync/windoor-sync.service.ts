@@ -59,10 +59,24 @@ const daysBetween = (from: string, to: string): string[] => {
   return days;
 };
 
+/** Valid weekdays (0 Sunday … 6 Saturday), sorted; undefined when none are left. */
+export const sanitizeWeekdays = (raw?: number[]): number[] | undefined => {
+  const days = [
+    ...new Set(
+      (raw ?? []).filter(
+        (day) => Number.isInteger(day) && day >= 0 && day <= 6,
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  return days.length ? days : undefined;
+};
+
 interface SyncTarget {
   userId: string;
   names: ScheduleName[];
   trustFirstName: boolean;
+  /** The days this user flies; the server default when absent. */
+  weekdays?: number[];
 }
 
 const toTarget = (
@@ -72,6 +86,7 @@ const toTarget = (
   userId,
   names: selectedNames(nameSourceOf(user), user.windoorNames),
   trustFirstName: Boolean(user.windoorTrustFirstName),
+  weekdays: sanitizeWeekdays(user.windoorWeekdays),
 });
 
 interface SyncOptions {
@@ -134,7 +149,8 @@ export class WindoorSyncService {
     const source = nameSourceOf(user ?? { displayName });
     return {
       available: this.client.isConfigured(),
-      weekdays: this.client.syncWeekdays(),
+      weekdays:
+        sanitizeWeekdays(user?.windoorWeekdays) ?? this.client.syncWeekdays(),
       autoSync: this.client.isAutoSyncEnabled(),
       firstName: account.firstName || user?.firstName || '',
       lastName: account.lastName || user?.lastName || '',
@@ -213,6 +229,8 @@ export class WindoorSyncService {
         : (firstName ?? user.firstName),
       lastName: account.lastName ? user.lastName : (lastName ?? user.lastName),
     };
+    const weekdays =
+      dto.weekdays === undefined ? undefined : sanitizeWeekdays(dto.weekdays);
     const aliases =
       dto.aliases === undefined ? undefined : normalizeNames(dto.aliases);
     if (aliases)
@@ -244,6 +262,7 @@ export class WindoorSyncService {
     const updated = await this.usersService.updateWindoorSettings(userId, {
       ...(!account.firstName && firstName !== undefined && { firstName }),
       ...(!account.lastName && lastName !== undefined && { lastName }),
+      ...(weekdays !== undefined && { windoorWeekdays: weekdays }),
       ...(aliases !== undefined && { windoorAliases: aliases }),
       windoorNames: names,
       ...(dto.trustFirstName !== undefined && {
@@ -326,7 +345,7 @@ export class WindoorSyncService {
         `Sync at most ${MAX_SYNC_DAYS} days per request`,
       );
     }
-    const days = this.readableDays(calendar);
+    const days = this.readableDays(calendar, targets);
 
     const results = new Map<string, SyncResultDto>(
       targets.map((target) => [
@@ -366,21 +385,28 @@ export class WindoorSyncService {
 
       // Sequential on purpose: a day's slots write to the same collections
       for (const [index, page] of pages.entries()) {
+        // Only the users who fly that weekday: the page may be read for others
+        const dayTargets = targets.filter((target) =>
+          this.allowsDay(target, batch[index]),
+        );
+
         if (page.status === 'rejected') {
           this.logger.warn(`Could not read ${batch[index]}`);
-          for (const result of results.values()) {
-            result.failedDays.push(batch[index]);
+          for (const target of dayTargets) {
+            (results.get(target.userId) as SyncResultDto).failedDays.push(
+              batch[index],
+            );
           }
           continue;
         }
 
         const slots = parseDailyPage(page.value);
-        for (const target of targets) {
+        for (const target of dayTargets) {
           (results.get(target.userId) as SyncResultDto).daysScanned++;
         }
 
         for (const slot of slots) {
-          const found = [...targets, ...observers].flatMap((target) => {
+          const found = [...dayTargets, ...observers].flatMap((target) => {
             const match = matchSlot(slot, target.names, {
               trustFirstName: target.trustFirstName,
             });
@@ -390,7 +416,7 @@ export class WindoorSyncService {
           // Two accounts under the same name: neither can be sure it is theirs
           const sharedWithOthers = found.length > 1;
           for (const { target, match } of found) {
-            if (!targets.includes(target)) continue;
+            if (!dayTargets.includes(target)) continue;
             await this.processSlot(
               target.userId,
               slot,
@@ -411,11 +437,20 @@ export class WindoorSyncService {
     return results;
   }
 
-  /** Only the weekdays the sync is set to read; the rest are never requested. */
-  private readableDays(days: string[]): string[] {
-    const weekdays = this.client.syncWeekdays();
+  private weekdaysOf(target: SyncTarget): number[] {
+    return target.weekdays ?? this.client.syncWeekdays();
+  }
+
+  private allowsDay(target: SyncTarget, day: string): boolean {
+    return this.weekdaysOf(target).includes(
+      new Date(`${day}T00:00:00Z`).getUTCDay(),
+    );
+  }
+
+  /** Only the days at least one of the users flies; the rest are never requested. */
+  private readableDays(days: string[], targets: SyncTarget[]): string[] {
     return days.filter((day) =>
-      weekdays.includes(new Date(`${day}T00:00:00Z`).getUTCDay()),
+      targets.some((target) => this.allowsDay(target, day)),
     );
   }
 
@@ -657,7 +692,7 @@ export class WindoorSyncService {
       failedDays: 0,
     };
     this.histories.set(userId, status);
-    void this.runHistory(userId, ranges, status);
+    void this.runHistory(userId, ranges, status, toTarget(user, userId));
     return { ...status };
   }
 
@@ -665,6 +700,7 @@ export class WindoorSyncService {
     userId: string,
     ranges: { from: string; to: string }[],
     status: SyncHistoryStatusDto,
+    target: SyncTarget,
   ): Promise<void> {
     const shouldStop = () => this.cancelRequests.has(userId);
     try {
@@ -700,6 +736,7 @@ export class WindoorSyncService {
           );
           status.failedDays += this.readableDays(
             daysBetween(range.from, range.to),
+            [target],
           ).length;
         }
         status.done++;

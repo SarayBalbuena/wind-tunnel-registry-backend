@@ -93,6 +93,7 @@ export class UsersService implements OnModuleInit {
       lastName?: string;
       windoorNames?: string[];
       windoorAliases?: string[];
+      windoorWeekdays?: number[];
       windoorTrustFirstName?: boolean;
     },
   ): Promise<UserDocument | null> {
