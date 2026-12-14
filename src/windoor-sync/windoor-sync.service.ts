@@ -23,6 +23,7 @@ import {
 import { WindoorClient } from './windoor.client';
 import {
   accountParts,
+  nameSourceOf,
   normalizeName,
   scheduleNamesFor,
   selectedNames,
@@ -58,7 +59,7 @@ const toTarget = (
   userId: string = user._id.toString(),
 ): SyncTarget => ({
   userId,
-  names: selectedNames(user, user.windoorNames),
+  names: selectedNames(nameSourceOf(user), user.windoorNames),
   trustFirstName: Boolean(user.windoorTrustFirstName),
 });
 
@@ -101,11 +102,7 @@ export class WindoorSyncService {
   private buildSettings(user: UserDocument | null): SyncSettingsResponseDto {
     const displayName = user?.displayName ?? '';
     const account = accountParts(displayName);
-    const source = {
-      displayName,
-      firstName: user?.firstName,
-      lastName: user?.lastName,
-    };
+    const source = nameSourceOf(user ?? { displayName });
     return {
       available: this.client.isConfigured(),
       firstName: account.firstName || user?.firstName || '',
@@ -113,6 +110,7 @@ export class WindoorSyncService {
       // What the account provides is shown but cannot be changed
       firstNameEditable: !account.firstName,
       lastNameEditable: !account.lastName,
+      aliases: user?.windoorAliases ?? [],
       trustFirstName: Boolean(user?.windoorTrustFirstName),
       allowedNames: scheduleNamesFor(source),
       // Names that stopped being allowed are not reported
@@ -157,22 +155,36 @@ export class WindoorSyncService {
         : (firstName ?? user.firstName),
       lastName: account.lastName ? user.lastName : (lastName ?? user.lastName),
     };
-    const source = { displayName: user.displayName, ...profile };
+    const aliases =
+      dto.aliases === undefined ? undefined : normalizeNames(dto.aliases);
+    const source = {
+      displayName: user.displayName,
+      ...profile,
+      aliases: aliases ?? user.windoorAliases,
+    };
 
-    const names = normalizeNames(dto.names ?? user.windoorNames ?? []);
     const allowed = new Set(
       scheduleNamesFor(source).map((entry) => normalizeName(entry.name)),
     );
+    // Names sent explicitly must all be allowed; saved ones that stopped being
+    // allowed (an alias or surname removed) are simply dropped
+    const names =
+      dto.names === undefined
+        ? normalizeNames(user.windoorNames ?? []).filter((name) =>
+            allowed.has(normalizeName(name)),
+          )
+        : normalizeNames(dto.names);
     const rejected = names.filter((name) => !allowed.has(normalizeName(name)));
     if (rejected.length > 0) {
       throw new BadRequestException(
-        `Names must come from your account name or your profile: ${rejected.join(', ')}`,
+        `Names must come from your account name, your profile or your aliases: ${rejected.join(', ')}`,
       );
     }
 
     const updated = await this.usersService.updateWindoorSettings(userId, {
       ...(!account.firstName && firstName !== undefined && { firstName }),
       ...(!account.lastName && lastName !== undefined && { lastName }),
+      ...(aliases !== undefined && { windoorAliases: aliases }),
       windoorNames: names,
       ...(dto.trustFirstName !== undefined && {
         windoorTrustFirstName: dto.trustFirstName,

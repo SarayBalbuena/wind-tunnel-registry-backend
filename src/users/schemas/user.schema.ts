@@ -32,6 +32,10 @@ export class User {
   @Prop({ type: [String], default: [] })
   windoorNames?: string[];
 
+  /** Nicknames the tunnel registers the user under. Matches always ask first. */
+  @Prop({ type: [String], default: [] })
+  windoorAliases?: string[];
+
   /** Import first-name-only matches of verified names without asking. */
   @Prop({ type: Boolean, default: false })
   windoorTrustFirstName?: boolean;

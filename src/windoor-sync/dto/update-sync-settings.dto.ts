@@ -13,6 +13,9 @@ import {
 /** Letters, spaces, hyphens and apostrophes; empty clears the field. */
 const NAME_PATTERN = /^$|^[\p{L}][\p{L} '’-]*$/u;
 
+/** Nicknames may also carry numbers and dots ("Alex R.", "Alex2"). */
+const ALIAS_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} .'’-]*$/u;
+
 export class UpdateSyncSettingsDto {
   @ApiPropertyOptional({
     description:
@@ -35,6 +38,25 @@ export class UpdateSyncSettingsDto {
   @Matches(NAME_PATTERN, { message: 'lastName has invalid characters' })
   @IsOptional()
   lastName?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Nicknames the tunnel registers you under. Flights found with them always need your confirmation.',
+    example: ['Lexi'],
+    maxItems: 3,
+  })
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsString({ each: true })
+  @MinLength(2, { each: true })
+  @MaxLength(40, { each: true })
+  @Matches(ALIAS_PATTERN, {
+    each: true,
+    message: 'aliases may use letters, numbers, spaces, dots and hyphens',
+  })
+  @IsOptional()
+  aliases?: string[];
 
   @ApiPropertyOptional({
     type: [String],

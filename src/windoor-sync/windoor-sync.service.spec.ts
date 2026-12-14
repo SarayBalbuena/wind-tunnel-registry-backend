@@ -106,6 +106,22 @@ describe('WindoorSyncService', () => {
       ]);
     });
 
+    it('proposes flights found with an alias, even when trusting first names', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      // The fixture's shared slot has "Casey": pretend it is this user's alias
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorAliases: ['Casey'],
+        windoorNames: ['Casey'],
+      });
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+
+      const result = await service.sync(userId, oneDay);
+
+      expect(result).toMatchObject({ imported: 0, pending: 1 });
+      expect(storedSlots().map((slot) => slot.reason)).toEqual(['UNVERIFIED']);
+    });
+
     it('imports a full-name match without asking', async () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       // Only the full name is chosen: the fixture's "Alex" rows are not looked for
@@ -334,10 +350,16 @@ describe('WindoorSyncService', () => {
         lastName: 'Rivera',
         firstNameEditable: false,
         lastNameEditable: false,
+        aliases: [],
         trustFirstName: true,
         allowedNames: [
-          { name: 'Alex Rivera', kind: 'FULL', verified: true },
-          { name: 'Alex', kind: 'FIRST', verified: true },
+          {
+            name: 'Alex Rivera',
+            kind: 'FULL',
+            origin: 'ACCOUNT',
+            verified: true,
+          },
+          { name: 'Alex', kind: 'FIRST', origin: 'ACCOUNT', verified: true },
         ],
         names: ['Alex Rivera', 'Alex'],
       });
@@ -422,8 +444,56 @@ describe('WindoorSyncService', () => {
         expect(result.allowedNames).toContainEqual({
           name: 'Alex Rivera',
           kind: 'FULL',
+          origin: 'PROFILE',
           verified: false,
         });
+      });
+
+      it('saves aliases tidied up, so the user can choose them', async () => {
+        users.updateWindoorSettings.mockImplementation(
+          (_id: string, update: Record<string, unknown>) => ({
+            ...trusting,
+            ...update,
+          }),
+        );
+
+        const result = await service.updateSettings(userId, {
+          aliases: [' Lexi ', 'lexi', 'Alex  R.'],
+          names: ['Alex', 'Lexi'],
+        });
+
+        expect(users.updateWindoorSettings).toHaveBeenCalledWith(userId, {
+          windoorAliases: ['Lexi', 'Alex R.'],
+          windoorNames: ['Alex', 'Lexi'],
+        });
+        expect(result.allowedNames).toContainEqual({
+          name: 'Lexi',
+          kind: 'FIRST',
+          origin: 'ALIAS',
+          verified: false,
+        });
+      });
+
+      it('drops a saved alias from the names when the alias is removed', async () => {
+        users.findById.mockResolvedValue({
+          ...trusting,
+          windoorAliases: ['Lexi'],
+          windoorNames: ['Alex', 'Lexi'],
+        });
+        users.updateWindoorSettings.mockResolvedValue(trusting);
+
+        await service.updateSettings(userId, { aliases: [] });
+
+        expect(users.updateWindoorSettings).toHaveBeenCalledWith(userId, {
+          windoorAliases: [],
+          windoorNames: ['Alex'],
+        });
+      });
+
+      it('refuses choosing an alias that is not saved', async () => {
+        await expect(
+          service.updateSettings(userId, { names: ['Lexi'] }),
+        ).rejects.toThrow(/Lexi/);
       });
 
       it('refuses to change what the account provides', async () => {

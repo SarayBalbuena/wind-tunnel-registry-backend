@@ -1,6 +1,7 @@
 import {
   accountNames,
   accountParts,
+  nameSourceOf,
   normalizeName,
   profileNames,
   scheduleNamesFor,
@@ -71,8 +72,8 @@ describe('profileNames', () => {
 describe('scheduleNamesFor', () => {
   it('verifies every name that comes from the account name', () => {
     expect(scheduleNamesFor({ displayName: 'Alex Rivera' })).toEqual([
-      { name: 'Alex Rivera', kind: 'FULL', verified: true },
-      { name: 'Alex', kind: 'FIRST', verified: true },
+      { name: 'Alex Rivera', kind: 'FULL', origin: 'ACCOUNT', verified: true },
+      { name: 'Alex', kind: 'FIRST', origin: 'ACCOUNT', verified: true },
     ]);
   });
 
@@ -91,8 +92,8 @@ describe('scheduleNamesFor', () => {
     });
 
     expect(names).toEqual([
-      { name: 'Alex', kind: 'FIRST', verified: true },
-      { name: 'Alex Rivera', kind: 'FULL', verified: false },
+      { name: 'Alex', kind: 'FIRST', origin: 'ACCOUNT', verified: true },
+      { name: 'Alex Rivera', kind: 'FULL', origin: 'PROFILE', verified: false },
     ]);
   });
 
@@ -109,7 +110,61 @@ describe('scheduleNamesFor', () => {
   it('builds a profile first name only when the account has none', () => {
     const names = scheduleNamesFor({ displayName: '1234', firstName: 'Alex' });
 
-    expect(names).toEqual([{ name: 'Alex', kind: 'FIRST', verified: false }]);
+    expect(names).toEqual([
+      { name: 'Alex', kind: 'FIRST', origin: 'PROFILE', verified: false },
+    ]);
+  });
+});
+
+describe('aliases', () => {
+  it('adds them after the account names, never verified', () => {
+    expect(
+      scheduleNamesFor({
+        displayName: 'Alex Rivera',
+        aliases: ['Lexi', 'Alex R.'],
+      }),
+    ).toEqual([
+      { name: 'Alex Rivera', kind: 'FULL', origin: 'ACCOUNT', verified: true },
+      { name: 'Alex', kind: 'FIRST', origin: 'ACCOUNT', verified: true },
+      { name: 'Lexi', kind: 'FIRST', origin: 'ALIAS', verified: false },
+      { name: 'Alex R.', kind: 'FULL', origin: 'ALIAS', verified: false },
+    ]);
+  });
+
+  it('does not duplicate an alias that is already an account name', () => {
+    const names = scheduleNamesFor({
+      displayName: 'Alex Rivera',
+      aliases: ['alex'],
+    });
+
+    expect(names.filter((entry) => entry.origin === 'ALIAS')).toEqual([]);
+  });
+
+  it('can be selected like any other name', () => {
+    expect(
+      selectedNames({ displayName: 'Alex Rivera', aliases: ['Lexi'] }, [
+        'lexi',
+      ]),
+    ).toEqual([
+      { name: 'Lexi', kind: 'FIRST', origin: 'ALIAS', verified: false },
+    ]);
+  });
+});
+
+describe('nameSourceOf', () => {
+  it('reads the identity fields of a stored user', () => {
+    expect(
+      nameSourceOf({
+        displayName: 'Alex',
+        lastName: 'Rivera',
+        windoorAliases: ['Lexi'],
+      }),
+    ).toEqual({
+      displayName: 'Alex',
+      firstName: undefined,
+      lastName: 'Rivera',
+      aliases: ['Lexi'],
+    });
   });
 });
 
@@ -124,7 +179,7 @@ describe('selectedNames', () => {
 
   it('drops names that belong to someone else', () => {
     expect(selectedNames(source, ['Alex', 'Sam Torres', 'Rivera'])).toEqual([
-      { name: 'Alex', kind: 'FIRST', verified: true },
+      { name: 'Alex', kind: 'FIRST', origin: 'ACCOUNT', verified: true },
     ]);
   });
 

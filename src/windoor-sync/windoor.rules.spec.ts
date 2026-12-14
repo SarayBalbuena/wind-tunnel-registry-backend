@@ -59,6 +59,20 @@ describe('matchSlot', () => {
     });
   });
 
+  describe('an alias', () => {
+    const alias = selectedNames(
+      { displayName: 'Alex Rivera', aliases: ['Lexi'] },
+      ['Lexi'],
+    );
+    const flyers = [{ name: 'Lexi', minutes: 30 }];
+
+    it('is never imported on its own, however much it is trusted', () => {
+      expect(matchSlot(slot({ flyers }), alias, TRUST)?.reason).toBe(
+        'UNVERIFIED',
+      );
+    });
+  });
+
   describe('the same name twice in a slot', () => {
     const flyers = [
       { name: 'Alex Rivera', minutes: 10 },

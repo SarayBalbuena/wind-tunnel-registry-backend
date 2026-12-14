@@ -11,6 +11,13 @@ export class ScheduleNameDto {
   kind: 'FULL' | 'FIRST';
 
   @ApiProperty({
+    enum: ['ACCOUNT', 'PROFILE', 'ALIAS'],
+    description:
+      'ACCOUNT comes from the account name; PROFILE from a surname you added; ALIAS from a nickname you added',
+  })
+  origin: 'ACCOUNT' | 'PROFILE' | 'ALIAS';
+
+  @ApiProperty({
     description:
       'Comes from the account name. Unverified names always need your confirmation.',
   })
@@ -38,6 +45,9 @@ export class SyncSettingsResponseDto {
     description: 'False when the surname(s) come from the account',
   })
   lastNameEditable: boolean;
+
+  @ApiProperty({ type: [String], example: ['Lexi'] })
+  aliases: string[];
 
   @ApiProperty()
   trustFirstName: boolean;

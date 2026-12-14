@@ -12,9 +12,13 @@ const MIN_NAME_LENGTH = 2;
 /** FIRST = a single word (just a first name); FULL = name and surname. */
 export type NameKind = 'FULL' | 'FIRST';
 
+/** Where a name comes from: the account, a surname the user added, or an alias. */
+export type NameOrigin = 'ACCOUNT' | 'PROFILE' | 'ALIAS';
+
 export interface ScheduleName {
   name: string;
   kind: NameKind;
+  origin: NameOrigin;
   /**
    * True when the name comes from the account name (Google or the email
    * handle), which users cannot edit. Names typed in the profile are not
@@ -27,6 +31,8 @@ export interface NameSource {
   displayName: string;
   firstName?: string;
   lastName?: string;
+  /** Nicknames the tunnel registers some people under. Never verified. */
+  aliases?: string[];
 }
 
 const wordsOf = (text: string): string[] =>
@@ -84,8 +90,8 @@ export function accountParts(displayName: string): {
 /**
  * Every name the account may look for, verified ones first. Verified names
  * come only from the account name. The profile can only fill in what the
- * account does not provide (typically the surname), and names that depend on
- * it are not verified.
+ * account does not provide (typically the surname), and aliases are free
+ * text: names that depend on either are not verified.
  */
 export function scheduleNamesFor(source: NameSource): ScheduleName[] {
   const account = accountParts(source.displayName);
@@ -98,13 +104,26 @@ export function scheduleNamesFor(source: NameSource): ScheduleName[] {
   const firstName = account.firstName || source.firstName;
   const lastName = account.lastName || source.lastName;
 
-  return unique([...verified, ...profileNames(firstName, lastName)]).map(
-    (name) => ({
-      name,
-      kind: wordsOf(name).length >= 2 ? 'FULL' : 'FIRST',
-      verified: verifiedKeys.has(normalizeName(name)),
-    }),
+  const profile = profileNames(firstName, lastName);
+  const profileKeys = new Set(profile.map(normalizeName));
+  const aliases = (source.aliases ?? []).map((alias) =>
+    alias.replace(/\s+/g, ' ').trim(),
   );
+
+  return unique([...verified, ...profile, ...aliases]).map((name) => {
+    const key = normalizeName(name);
+    const origin: NameOrigin = verifiedKeys.has(key)
+      ? 'ACCOUNT'
+      : profileKeys.has(key)
+        ? 'PROFILE'
+        : 'ALIAS';
+    return {
+      name,
+      kind: name.trim().split(/\s+/).length >= 2 ? 'FULL' : 'FIRST',
+      origin,
+      verified: origin === 'ACCOUNT',
+    };
+  });
 }
 
 /** The saved names that are still allowed for the account. */
@@ -117,3 +136,16 @@ export function selectedNames(
     wanted.has(normalizeName(entry.name)),
   );
 }
+
+/** The identity fields of a stored user, as a name source. */
+export const nameSourceOf = (user: {
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
+  windoorAliases?: string[];
+}): NameSource => ({
+  displayName: user.displayName ?? '',
+  firstName: user.firstName,
+  lastName: user.lastName,
+  aliases: user.windoorAliases,
+});
