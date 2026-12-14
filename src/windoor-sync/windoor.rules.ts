@@ -21,7 +21,7 @@ export const isSharedSlot = (slot: Pick<ParsedSlot, 'date' | 'time'>) =>
 
 /**
  * Decides whether a slot is the user's flight and what kind. `aliases` are the
- * names the user appears under (e.g. "Saray", "Saray Balbuena"), matched whole,
+ * names the user appears under (e.g. "Alex", "Alex Rivera"), matched whole,
  * ignoring case and accents. Returns null when the user is not in the slot.
  */
 export function matchSlot(

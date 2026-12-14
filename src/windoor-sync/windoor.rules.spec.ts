@@ -3,14 +3,14 @@ import { DAILY_PAGE } from './windoor.fixture';
 import { ParsedSlot, parseDailyPage } from './windoor.parser';
 import { isSharedSlot, matchSlot } from './windoor.rules';
 
-const ALIASES = ['Saray', 'Saray Balbuena'];
+const ALIASES = ['Alex', 'Alex Rivera'];
 
 const slot = (over: Partial<ParsedSlot>): ParsedSlot => ({
   timestamp: 1,
   date: '2026-10-29', // Thursday
   time: '18:30',
   title: '',
-  flyers: [{ name: 'Saray', minutes: 30 }],
+  flyers: [{ name: 'Alex', minutes: 30 }],
   ...over,
 });
 
@@ -43,11 +43,11 @@ describe('matchSlot', () => {
   });
 
   it('matches the name whole, ignoring case and accents', () => {
-    const flyers = [{ name: 'SARAY balbuena', minutes: 3 }];
+    const flyers = [{ name: 'ALEX rivera', minutes: 3 }];
     expect(matchSlot(slot({ flyers }), ALIASES)?.minutes).toBe(3);
     expect(
       matchSlot(
-        slot({ flyers: [{ name: 'Saray Perez', minutes: 3 }] }),
+        slot({ flyers: [{ name: 'Alex Perez', minutes: 3 }] }),
         ALIASES,
       ),
     ).toBeNull();
@@ -55,14 +55,14 @@ describe('matchSlot', () => {
 
   it('returns null when the user is not in the slot', () => {
     expect(
-      matchSlot(slot({ flyers: [{ name: 'Arthur', minutes: 30 }] }), ALIASES),
+      matchSlot(slot({ flyers: [{ name: 'Jordan', minutes: 30 }] }), ALIASES),
     ).toBeNull();
   });
 
   it('sums the minutes when the user appears twice', () => {
     const flyers = [
-      { name: 'Saray', minutes: 10 },
-      { name: 'Saray', minutes: 5 },
+      { name: 'Alex', minutes: 10 },
+      { name: 'Alex', minutes: 5 },
     ];
     expect(matchSlot(slot({ flyers }), ALIASES)?.minutes).toBe(15);
   });
@@ -73,7 +73,7 @@ describe('matchSlot', () => {
     );
     expect(matches.map((m) => m && [m.type, m.minutes])).toEqual([
       [FlightType.INDIVIDUAL, 30],
-      null, // "Saray Perez" is someone else
+      null, // "Alex Perez" is someone else
       [FlightType.SHARED, 5],
     ]);
   });

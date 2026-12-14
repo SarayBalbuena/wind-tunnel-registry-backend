@@ -11,8 +11,8 @@ const MIN_NAME_LENGTH = 2;
 
 /**
  * The names an account may use on the tunnel schedule, derived from its own
- * name: the full name and the first name ("Saray Balbuena" -> "Saray Balbuena",
- * "Saray"). Letters only, so "sbalbuena93" gives "sbalbuena". Users cannot
+ * name: the full name and the first name ("Alex Rivera" -> "Alex Rivera",
+ * "Alex"). Letters only, so "arivera93" gives "arivera". Users cannot
  * edit their account name, so nobody can claim another person's name.
  */
 export function allowedScheduleNames(displayName: string): string[] {

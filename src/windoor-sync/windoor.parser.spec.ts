@@ -17,10 +17,10 @@ describe('parseDailyPage', () => {
   it('reads each flyer with their own minutes, not the group header', () => {
     const [first, second, third] = parseDailyPage(DAILY_PAGE);
 
-    expect(first.flyers).toEqual([{ name: 'Saray', minutes: 30 }]);
+    expect(first.flyers).toEqual([{ name: 'Alex', minutes: 30 }]);
     expect(second.flyers).toEqual([
       { name: 'Ana Lopez', minutes: 3 },
-      { name: 'Saray Perez', minutes: 3 },
+      { name: 'Alex Perez', minutes: 3 },
     ]);
     expect(third.flyers.map((f) => f.minutes)).toEqual([30, 30, 5]);
   });

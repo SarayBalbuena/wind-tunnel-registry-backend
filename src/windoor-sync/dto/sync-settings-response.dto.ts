@@ -10,14 +10,14 @@ export class SyncSettingsResponseDto {
     type: [String],
     description:
       'Names this account may use, derived from the account name. Nothing else is accepted.',
-    example: ['Saray Balbuena', 'Saray'],
+    example: ['Alex Rivera', 'Alex'],
   })
   allowedNames: string[];
 
   @ApiProperty({
     type: [String],
     description: 'Names currently used to find your flights',
-    example: ['Saray'],
+    example: ['Alex'],
   })
   names: string[];
 }

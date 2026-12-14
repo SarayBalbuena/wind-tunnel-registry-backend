@@ -12,7 +12,7 @@ export class UpdateSyncSettingsDto {
     type: [String],
     description:
       'Names to look for on the tunnel schedule. Each one must match your account name (see allowedNames). An empty list pauses the sync.',
-    example: ['Saray'],
+    example: ['Alex'],
     maxItems: 5,
   })
   @IsArray()

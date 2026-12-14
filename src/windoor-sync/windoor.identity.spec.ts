@@ -6,21 +6,21 @@ import {
 
 describe('allowedScheduleNames', () => {
   it('allows the full name and the first name', () => {
-    expect(allowedScheduleNames('Saray Balbuena')).toEqual([
-      'Saray Balbuena',
-      'Saray',
+    expect(allowedScheduleNames('Alex Rivera')).toEqual([
+      'Alex Rivera',
+      'Alex',
     ]);
   });
 
   it('allows a single name once', () => {
-    expect(allowedScheduleNames('Saray')).toEqual(['Saray']);
+    expect(allowedScheduleNames('Alex')).toEqual(['Alex']);
   });
 
   it('keeps letters only, so an email-style name is not a person name', () => {
-    expect(allowedScheduleNames('sbalbuena93')).toEqual(['sbalbuena']);
-    expect(allowedScheduleNames('saray.balbuena')).toEqual([
-      'saray balbuena',
-      'saray',
+    expect(allowedScheduleNames('arivera93')).toEqual(['arivera']);
+    expect(allowedScheduleNames('alex.rivera')).toEqual([
+      'alex rivera',
+      'alex',
     ]);
   });
 
@@ -30,38 +30,35 @@ describe('allowedScheduleNames', () => {
   });
 
   it('keeps accents', () => {
-    expect(allowedScheduleNames('Raül Tarragó')).toEqual([
-      'Raül Tarragó',
-      'Raül',
-    ]);
+    expect(allowedScheduleNames('Zoë Álvarez')).toEqual(['Zoë Álvarez', 'Zoë']);
   });
 });
 
 describe('namesAllowedFor', () => {
   it('keeps names that match the account name, ignoring case and accents', () => {
-    expect(namesAllowedFor('Raül Tarragó', ['raul', 'RAUL TARRAGO'])).toEqual([
-      'raul',
-      'RAUL TARRAGO',
+    expect(namesAllowedFor('Zoë Álvarez', ['zoe', 'ZOE ALVAREZ'])).toEqual([
+      'zoe',
+      'ZOE ALVAREZ',
     ]);
   });
 
   it('drops names that belong to someone else', () => {
     expect(
-      namesAllowedFor('Saray Balbuena', ['Saray', 'Pol Albert', 'Balbuena']),
-    ).toEqual(['Saray']);
+      namesAllowedFor('Alex Rivera', ['Alex', 'Sam Torres', 'Rivera']),
+    ).toEqual(['Alex']);
   });
 
   it('does not accept a name that merely contains the account name', () => {
-    expect(namesAllowedFor('Saray Balbuena', ['Saray Perez'])).toEqual([]);
+    expect(namesAllowedFor('Alex Rivera', ['Alex Perez'])).toEqual([]);
   });
 
   it('accepts nothing when there are no names', () => {
-    expect(namesAllowedFor('Saray Balbuena')).toEqual([]);
+    expect(namesAllowedFor('Alex Rivera')).toEqual([]);
   });
 });
 
 describe('normalizeName', () => {
   it('lowercases, strips accents and collapses spaces', () => {
-    expect(normalizeName('  Raül   TARRAGÓ ')).toBe('raul tarrago');
+    expect(normalizeName('  Zoë   ÁLVAREZ ')).toBe('zoe alvarez');
   });
 });

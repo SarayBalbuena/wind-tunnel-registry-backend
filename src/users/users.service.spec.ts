@@ -79,11 +79,11 @@ describe('UsersService', () => {
     it('saves the names of that user only', async () => {
       userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));
 
-      await service.updateWindoorNames('user-id', ['Saray']);
+      await service.updateWindoorNames('user-id', ['Alex']);
 
       expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
         'user-id',
-        { $set: { windoorNames: ['Saray'] } },
+        { $set: { windoorNames: ['Alex'] } },
         { returnDocument: 'after' },
       );
     });

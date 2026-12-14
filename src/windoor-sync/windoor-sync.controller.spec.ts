@@ -42,7 +42,7 @@ describe('WindoorSyncController', () => {
 
     it('should save the names for the authenticated user only', () => {
       mockService.updateSettings.mockReturnValue('saved');
-      const dto = { names: ['Saray'] };
+      const dto = { names: ['Alex'] };
 
       expect(controller.updateSettings(dto, mockRequest)).toBe('saved');
       expect(mockService.updateSettings).toHaveBeenCalledWith('id', dto);

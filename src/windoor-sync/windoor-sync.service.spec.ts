@@ -28,8 +28,8 @@ describe('WindoorSyncService', () => {
     updateWindoorNames: vi.fn(),
   };
   const account = {
-    displayName: 'Saray Balbuena',
-    windoorNames: ['Saray', 'Saray Balbuena'],
+    displayName: 'Alex Rivera',
+    windoorNames: ['Alex', 'Alex Rivera'],
   };
 
   const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
@@ -140,8 +140,8 @@ describe('WindoorSyncService', () => {
 
     it('ignores a saved name that does not match the account name', async () => {
       users.findById.mockResolvedValue({
-        displayName: 'Pol Ruiz',
-        windoorNames: ['Saray'],
+        displayName: 'Sam Ruiz',
+        windoorNames: ['Alex'],
       });
 
       await expect(service.sync(userId, {})).rejects.toThrow(
@@ -152,7 +152,7 @@ describe('WindoorSyncService', () => {
 
     it('asks for names first when the user has none', async () => {
       users.findById.mockResolvedValue({
-        displayName: 'Saray Balbuena',
+        displayName: 'Alex Rivera',
         windoorNames: [],
       });
       await expect(service.sync(userId, {})).rejects.toThrow(
@@ -163,8 +163,8 @@ describe('WindoorSyncService', () => {
     it('matches the names of the requesting user, not anyone else', async () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       users.findById.mockResolvedValue({
-        displayName: 'Arthur Dupont',
-        windoorNames: ['Arthur'],
+        displayName: 'Jordan Lee',
+        windoorNames: ['Jordan'],
       });
       slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
       entries.create.mockResolvedValue({ id: 'entry-id' });
@@ -174,7 +174,7 @@ describe('WindoorSyncService', () => {
         to: '2026-10-29',
       });
 
-      // Arthur only appears in the 20:30 shared slot (30')
+      // Jordan only appears in the 20:30 shared slot (30')
       expect(result).toMatchObject({ imported: 0, pending: 1 });
     });
 
@@ -237,8 +237,8 @@ describe('WindoorSyncService', () => {
     it('reads each day once and syncs every user with matching names', async () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       users.findWithWindoorNames.mockResolvedValue([
-        user('user-a', 'Saray Balbuena', ['Saray']),
-        user('user-b', 'Arthur Dupont', ['Arthur']),
+        user('user-a', 'Alex Rivera', ['Alex']),
+        user('user-b', 'Jordan Lee', ['Jordan']),
       ]);
       slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
       entries.create.mockResolvedValue({ id: 'entry-id' });
@@ -260,7 +260,7 @@ describe('WindoorSyncService', () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       // Saved before the rule, or edited in the database: still not used
       users.findWithWindoorNames.mockResolvedValue([
-        user('user-c', 'Pol Ruiz', ['Saray', 'Arthur']),
+        user('user-c', 'Sam Ruiz', ['Alex', 'Jordan']),
       ]);
 
       await service.syncDaily();
@@ -286,8 +286,8 @@ describe('WindoorSyncService', () => {
     it('offers the names derived from the account name', async () => {
       await expect(service.getSettings(userId)).resolves.toEqual({
         available: true,
-        allowedNames: ['Saray Balbuena', 'Saray'],
-        names: ['Saray', 'Saray Balbuena'],
+        allowedNames: ['Alex Rivera', 'Alex'],
+        names: ['Alex', 'Alex Rivera'],
       });
     });
 
@@ -300,46 +300,46 @@ describe('WindoorSyncService', () => {
 
     it('does not report saved names that stopped matching', async () => {
       users.findById.mockResolvedValue({
-        displayName: 'Pol Ruiz',
-        windoorNames: ['Saray'],
+        displayName: 'Sam Ruiz',
+        windoorNames: ['Alex'],
       });
       await expect(service.getSettings(userId)).resolves.toMatchObject({
-        allowedNames: ['Pol Ruiz', 'Pol'],
+        allowedNames: ['Sam Ruiz', 'Sam'],
         names: [],
       });
     });
 
     it('saves the names tidied up', async () => {
       await service.updateSettings(userId, {
-        names: ['  Saray ', 'saray', 'Saray   Balbuena', ''],
+        names: ['  Alex ', 'alex', 'Alex   Rivera', ''],
       });
 
       expect(users.updateWindoorNames).toHaveBeenCalledWith(userId, [
-        'Saray',
-        'Saray Balbuena',
+        'Alex',
+        'Alex Rivera',
       ]);
     });
 
     it('refuses a name that does not match the account name', async () => {
       await expect(
-        service.updateSettings(userId, { names: ['Saray', 'Pol Albert'] }),
-      ).rejects.toThrow(/Pol Albert/);
+        service.updateSettings(userId, { names: ['Alex', 'Sam Torres'] }),
+      ).rejects.toThrow(/Sam Torres/);
       expect(users.updateWindoorNames).not.toHaveBeenCalled();
     });
 
     it('refuses an unknown user', async () => {
       users.findById.mockResolvedValue(null);
       await expect(
-        service.updateSettings(userId, { names: ['Saray'] }),
+        service.updateSettings(userId, { names: ['Alex'] }),
       ).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('normalizeNames', () => {
     it('collapses spaces and drops empty or repeated names', () => {
-      expect(normalizeNames([' Ana  Lopez', 'ana lopez', ' ', 'Pol'])).toEqual([
+      expect(normalizeNames([' Ana  Lopez', 'ana lopez', ' ', 'Sam'])).toEqual([
         'Ana Lopez',
-        'Pol',
+        'Sam',
       ]);
     });
   });

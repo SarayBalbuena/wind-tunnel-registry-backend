@@ -44,7 +44,7 @@ const toLocalDate = (timestamp: number): string =>
 /**
  * Parses the backoffice "daily" page into its time slots. Each slot is a
  * `panel panel-default` block; each flyer is a bold name followed by
- * their minutes in parentheses, e.g. `<strong><span>Saray</span></strong> (30')`.
+ * their minutes in parentheses, e.g. `<strong><span>Alex</span></strong> (30')`.
  * The group header ("1 PRO (30')") is not followed by `(` so it never matches.
  */
 export function parseDailyPage(html: string): ParsedSlot[] {
