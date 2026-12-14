@@ -1,0 +1,80 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { Request } from 'express';
+import { vi } from 'vitest';
+import { WindoorSyncController } from './windoor-sync.controller';
+import { WindoorSyncService } from './windoor-sync.service';
+
+describe('WindoorSyncController', () => {
+  let controller: WindoorSyncController;
+
+  const mockService = {
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
+    sync: vi.fn(),
+    findPending: vi.fn(),
+    confirm: vi.fn(),
+    dismiss: vi.fn(),
+  };
+  const mockRequest = {
+    user: { _id: { toString: () => 'id' } },
+  } as unknown as Request;
+
+  beforeEach(async () => {
+    const app: TestingModule = await Test.createTestingModule({
+      controllers: [WindoorSyncController],
+      providers: [{ provide: WindoorSyncService, useValue: mockService }],
+    }).compile();
+    controller = app.get(WindoorSyncController);
+    vi.clearAllMocks();
+  });
+
+  describe('settings', () => {
+    it('should read the settings of the authenticated user', () => {
+      mockService.getSettings.mockReturnValue('settings');
+
+      expect(controller.getSettings(mockRequest)).toBe('settings');
+      expect(mockService.getSettings).toHaveBeenCalledWith('id');
+    });
+
+    it('should save the names for the authenticated user only', () => {
+      mockService.updateSettings.mockReturnValue('saved');
+      const dto = { names: ['Saray'] };
+
+      expect(controller.updateSettings(dto, mockRequest)).toBe('saved');
+      expect(mockService.updateSettings).toHaveBeenCalledWith('id', dto);
+    });
+  });
+
+  describe('sync', () => {
+    it('should sync for the authenticated user', () => {
+      mockService.sync.mockReturnValue('result');
+      const dto = { from: '2026-10-01', dryRun: true };
+
+      expect(controller.sync(dto, mockRequest)).toBe('result');
+      expect(mockService.sync).toHaveBeenCalledWith('id', dto);
+    });
+  });
+
+  describe('pending sessions', () => {
+    it('should list the pending sessions of the authenticated user', () => {
+      mockService.findPending.mockReturnValue(['slot']);
+
+      expect(controller.findPending(mockRequest)).toEqual(['slot']);
+      expect(mockService.findPending).toHaveBeenCalledWith('id');
+    });
+
+    it('should confirm a session for the authenticated user', () => {
+      mockService.confirm.mockReturnValue({ ok: true });
+
+      expect(controller.confirm('slot-id', mockRequest)).toEqual({ ok: true });
+      expect(mockService.confirm).toHaveBeenCalledWith('slot-id', 'id');
+    });
+
+    it('should dismiss a session for the authenticated user', () => {
+      mockService.dismiss.mockReturnValue({ ok: true });
+
+      expect(controller.dismiss('slot-id', mockRequest)).toEqual({ ok: true });
+      expect(mockService.dismiss).toHaveBeenCalledWith('slot-id', 'id');
+    });
+  });
+});

@@ -5,6 +5,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -19,7 +20,9 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UserDocument } from '../users/schemas/user.schema';
 import { PendingSlotResponseDto } from './dto/pending-slot-response.dto';
 import { SyncResultDto } from './dto/sync-result.dto';
+import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
 import { SyncWindoorDto } from './dto/sync-windoor.dto';
+import { UpdateSyncSettingsDto } from './dto/update-sync-settings.dto';
 import { WindoorSyncService } from './windoor-sync.service';
 
 @ApiTags('Windoor sync')
@@ -28,6 +31,28 @@ import { WindoorSyncService } from './windoor-sync.service';
 @UseGuards(JwtAuthGuard)
 export class WindoorSyncController {
   constructor(private readonly service: WindoorSyncService) {}
+
+  @Get('settings')
+  @ApiOperation({ summary: 'Schedule sync settings of the user' })
+  @ApiResponse({ status: 200, type: SyncSettingsResponseDto })
+  getSettings(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.getSettings(user._id.toString());
+  }
+
+  @Put('settings')
+  @ApiOperation({
+    summary: 'Set the names you appear under on the tunnel schedule',
+  })
+  @ApiResponse({ status: 200, type: SyncSettingsResponseDto })
+  @ApiResponse({
+    status: 403,
+    description: 'Sync is not enabled for this user',
+  })
+  updateSettings(@Body() dto: UpdateSyncSettingsDto, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.updateSettings(user._id.toString(), dto);
+  }
 
   @Post('windoor')
   @HttpCode(200)

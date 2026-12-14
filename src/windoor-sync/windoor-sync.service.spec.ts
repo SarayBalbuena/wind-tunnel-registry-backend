@@ -1,11 +1,14 @@
 import { vi } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { EntriesService } from '../entries/entries.service';
 import { UsersService } from '../users/users.service';
-import { WindoorSyncService } from './windoor-sync.service';
+import { normalizeNames, WindoorSyncService } from './windoor-sync.service';
 import { WindoorClient } from './windoor.client';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
@@ -23,19 +26,21 @@ describe('WindoorSyncService', () => {
   };
   const entries = { create: vi.fn() };
   const client = { isConfigured: vi.fn(), fetchDay: vi.fn() };
-  const config = {
-    get: vi.fn((key: string) =>
-      key === 'WINDOOR_FLYER_NAMES' ? 'Saray, Saray Balbuena' : undefined,
-    ),
+  const users = {
+    findById: vi.fn(),
+    findSyncEnabled: vi.fn(),
+    updateWindoorNames: vi.fn(),
+  };
+  const enabledUser = {
+    windoorSyncEnabled: true,
+    windoorNames: ['Saray', 'Saray Balbuena'],
   };
 
   const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
 
   beforeEach(async () => {
     vi.resetAllMocks();
-    config.get.mockImplementation((key: string) =>
-      key === 'WINDOOR_FLYER_NAMES' ? 'Saray, Saray Balbuena' : undefined,
-    );
+    users.findById.mockResolvedValue(enabledUser);
     client.isConfigured.mockReturnValue(true);
     client.fetchDay.mockResolvedValue(EMPTY_PAGE);
 
@@ -44,9 +49,8 @@ describe('WindoorSyncService', () => {
         WindoorSyncService,
         { provide: getModelToken(SyncedSlot.name), useValue: slotModel },
         { provide: EntriesService, useValue: entries },
-        { provide: UsersService, useValue: { findByEmail: vi.fn() } },
+        { provide: UsersService, useValue: users },
         { provide: WindoorClient, useValue: client },
-        { provide: ConfigService, useValue: config },
       ],
     }).compile();
     service = module.get(WindoorSyncService);
@@ -138,6 +142,45 @@ describe('WindoorSyncService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('rejects users the sync is not enabled for', async () => {
+      users.findById.mockResolvedValue({
+        windoorSyncEnabled: false,
+        windoorNames: ['Saray'],
+      });
+      await expect(service.sync(userId, {})).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(client.fetchDay).not.toHaveBeenCalled();
+    });
+
+    it('asks for names first when the user has none', async () => {
+      users.findById.mockResolvedValue({
+        windoorSyncEnabled: true,
+        windoorNames: [],
+      });
+      await expect(service.sync(userId, {})).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('matches the names of the requesting user, not anyone else', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      users.findById.mockResolvedValue({
+        windoorSyncEnabled: true,
+        windoorNames: ['Arthur'],
+      });
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      entries.create.mockResolvedValue({ id: 'entry-id' });
+
+      const result = await service.sync(userId, {
+        from: '2026-10-29',
+        to: '2026-10-29',
+      });
+
+      // Arthur only appears in the 20:30 shared slot (30')
+      expect(result).toMatchObject({ imported: 0, pending: 1 });
+    });
+
     it('rejects when not configured', async () => {
       client.isConfigured.mockReturnValue(false);
       await expect(service.sync(userId, {})).rejects.toThrow(
@@ -184,6 +227,90 @@ describe('WindoorSyncService', () => {
       await expect(service.dismiss('x', userId)).rejects.toThrow(
         NotFoundException,
       );
+    });
+  });
+
+  describe('syncDaily', () => {
+    it('reads each day once and syncs every enabled user', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      users.findSyncEnabled.mockResolvedValue([
+        { _id: { toString: () => 'user-a' }, windoorNames: ['Saray'] },
+        { _id: { toString: () => 'user-b' }, windoorNames: ['Arthur'] },
+      ]);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      entries.create.mockResolvedValue({ id: 'entry-id' });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-10-30T10:00:00Z'));
+
+      await service.syncDaily();
+      vi.useRealTimers();
+
+      // Last 14 days = 15 pages, however many users there are
+      expect(client.fetchDay).toHaveBeenCalledTimes(15);
+      expect(entries.create).toHaveBeenCalledWith(
+        'user-a',
+        expect.objectContaining({ minutes: 30 }),
+      );
+    });
+
+    it('does nothing when no user has the sync enabled', async () => {
+      users.findSyncEnabled.mockResolvedValue([]);
+      await service.syncDaily();
+      expect(client.fetchDay).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the tunnel is not configured', async () => {
+      client.isConfigured.mockReturnValue(false);
+      await service.syncDaily();
+      expect(users.findSyncEnabled).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('settings', () => {
+    it('reports whether the sync is enabled and the saved names', async () => {
+      await expect(service.getSettings(userId)).resolves.toEqual({
+        enabled: true,
+        names: ['Saray', 'Saray Balbuena'],
+      });
+    });
+
+    it('reports disabled for a user without the flag', async () => {
+      users.findById.mockResolvedValue({ windoorNames: [] });
+      await expect(service.getSettings(userId)).resolves.toEqual({
+        enabled: false,
+        names: [],
+      });
+    });
+
+    it('saves the names tidied up', async () => {
+      users.updateWindoorNames.mockResolvedValue({
+        windoorNames: ['Saray', 'Saray Balbuena'],
+      });
+
+      await service.updateSettings(userId, {
+        names: ['  Saray ', 'saray', 'Saray   Balbuena', ''],
+      });
+
+      expect(users.updateWindoorNames).toHaveBeenCalledWith(userId, [
+        'Saray',
+        'Saray Balbuena',
+      ]);
+    });
+
+    it('refuses to save names when the sync is not enabled', async () => {
+      users.updateWindoorNames.mockResolvedValue(null);
+      await expect(
+        service.updateSettings(userId, { names: ['Saray'] }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  describe('normalizeNames', () => {
+    it('collapses spaces and drops empty or repeated names', () => {
+      expect(normalizeNames([' Ana  Lopez', 'ana lopez', ' ', 'Pol'])).toEqual([
+        'Ana Lopez',
+        'Pol',
+      ]);
     });
   });
 });
