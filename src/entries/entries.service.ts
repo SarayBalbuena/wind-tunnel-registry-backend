@@ -6,11 +6,13 @@ import { CreateEntryDto } from './dto/create-entry.dto';
 import { UpdateEntryDto } from './dto/update-entry.dto';
 import { mapEntryToResponse } from './mappers/entry.mapper';
 import { EntryResponseDto } from './dto/entry-response.dto';
+import { PaymentsService } from '../payments/payments.service';
 
 @Injectable()
 export class EntriesService {
   constructor(
     @InjectModel(Entry.name) private readonly entryModel: Model<EntryDocument>,
+    private readonly paymentsService: PaymentsService,
   ) {}
 
   async create(userId: string, dto: CreateEntryDto): Promise<EntryResponseDto> {
@@ -26,7 +28,7 @@ export class EntriesService {
     const entriesWithUser = entriesDto.map((entry) => ({ ...entry, user }));
 
     const entries = await this.entryModel.insertMany(entriesWithUser);
-    return entries.map(mapEntryToResponse);
+    return entries.map((entry) => mapEntryToResponse(entry));
   }
 
   async findAll(
@@ -39,11 +41,14 @@ export class EntriesService {
       ...(date && { date }),
       ...(type && { type }),
     };
-    const entries = await this.entryModel
-      .find(filter)
-      .sort({ date: -1, createdAt: -1 })
-      .exec();
-    return entries.map(mapEntryToResponse);
+    const [entries, { byEntry }] = await Promise.all([
+      this.entryModel.find(filter).sort({ date: -1, createdAt: -1 }).exec(),
+      // Coverage depends on every entry and purchase, not just the filtered ones
+      this.paymentsService.getCoverage(userId),
+    ]);
+    return entries.map((entry) =>
+      mapEntryToResponse(entry, byEntry.get(entry._id.toString())),
+    );
   }
 
   async update(

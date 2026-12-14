@@ -2,6 +2,7 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -49,6 +50,17 @@ export class CreateEntryDto {
   @IsString()
   @IsOptional()
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Manual price of this flight, used when it is not covered by a purchase',
+    example: 75,
+    minimum: 0,
+  })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @IsOptional()
+  price?: number;
 
   @IsMongoId()
   @IsOptional()
