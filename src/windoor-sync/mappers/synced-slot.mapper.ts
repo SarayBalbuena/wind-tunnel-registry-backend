@@ -9,6 +9,8 @@ export function mapSlotToResponse(
     date: slot.date,
     time: slot.time,
     minutes: slot.minutes,
+    type: slot.type,
     note: slot.note,
+    reason: slot.reason,
   };
 }

@@ -7,7 +7,7 @@ describe('UsersService', () => {
   let service: UsersService;
   const userModel = {
     find: vi.fn(),
-    findOneAndUpdate: vi.fn(),
+    findByIdAndUpdate: vi.fn(),
   };
   const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
   const collection = {
@@ -64,28 +64,64 @@ describe('UsersService', () => {
     });
   });
 
-  describe('findSyncEnabled', () => {
-    it('only asks for enabled users that have at least one name', async () => {
+  describe('findWithWindoorNames', () => {
+    it('only asks for users that picked at least one name', async () => {
       userModel.find.mockReturnValue(exec([{ email: 'a@b.c' }]));
 
-      await expect(service.findSyncEnabled()).resolves.toHaveLength(1);
+      await expect(service.findWithWindoorNames()).resolves.toHaveLength(1);
       expect(userModel.find).toHaveBeenCalledWith({
-        windoorSyncEnabled: true,
         'windoorNames.0': { $exists: true },
       });
     });
   });
 
-  describe('updateWindoorNames', () => {
-    it('only updates users that have the sync enabled', async () => {
-      userModel.findOneAndUpdate.mockReturnValue(exec(null));
+  describe('findOtherDisplayNames', () => {
+    it('lists the display names of every account but the given one', async () => {
+      const chain = {
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: () =>
+          Promise.resolve([{ displayName: 'Sam Torres' }, { displayName: '' }]),
+      };
+      userModel.find.mockReturnValue(chain);
 
-      await expect(
-        service.updateWindoorNames('user-id', ['Saray']),
-      ).resolves.toBeNull();
-      expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
-        { _id: 'user-id', windoorSyncEnabled: true },
-        { $set: { windoorNames: ['Saray'] } },
+      const names = await service.findOtherDisplayNames('user-1');
+
+      expect(userModel.find).toHaveBeenCalledWith({ _id: { $ne: 'user-1' } });
+      expect(names).toEqual(['Sam Torres']);
+    });
+  });
+
+  describe('updateWindoorSettings', () => {
+    it('sets the values and clears the empty ones', async () => {
+      userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));
+
+      await service.updateWindoorSettings('user-id', {
+        lastName: '',
+        windoorNames: ['Alex'],
+        windoorTrustFirstName: false,
+      });
+
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        'user-id',
+        {
+          $set: { windoorNames: ['Alex'], windoorTrustFirstName: false },
+          $unset: { lastName: '' },
+        },
+        { returnDocument: 'after' },
+      );
+    });
+
+    it('leaves out what was not sent', async () => {
+      userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));
+
+      await service.updateWindoorSettings('user-id', {
+        windoorNames: ['Alex'],
+      });
+
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        'user-id',
+        { $set: { windoorNames: ['Alex'] } },
         { returnDocument: 'after' },
       );
     });

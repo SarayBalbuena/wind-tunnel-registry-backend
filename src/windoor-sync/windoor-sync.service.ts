@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +8,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { EntriesService } from '../entries/entries.service';
+import { UserDocument } from '../users/schemas/user.schema';
 import { UsersService } from '../users/users.service';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
@@ -21,8 +21,16 @@ import {
   SyncedSlotDocument,
 } from './schemas/synced-slot.schema';
 import { WindoorClient } from './windoor.client';
+import {
+  accountParts,
+  nameSourceOf,
+  normalizeName,
+  scheduleNamesFor,
+  selectedNames,
+  ScheduleName,
+} from './windoor.identity';
 import { parseDailyPage, ParsedSlot } from './windoor.parser';
-import { matchSlot } from './windoor.rules';
+import { matchSlot, pickReason, SlotMatch } from './windoor.rules';
 
 export const MAX_SYNC_DAYS = 31;
 const DEFAULT_LOOKBACK_DAYS = 14;
@@ -42,8 +50,18 @@ const daysBetween = (from: string, to: string): string[] => {
 
 interface SyncTarget {
   userId: string;
-  aliases: string[];
+  names: ScheduleName[];
+  trustFirstName: boolean;
 }
+
+const toTarget = (
+  user: UserDocument,
+  userId: string = user._id.toString(),
+): SyncTarget => ({
+  userId,
+  names: selectedNames(nameSourceOf(user), user.windoorNames),
+  trustFirstName: Boolean(user.windoorTrustFirstName),
+});
 
 interface SyncOptions {
   from?: string;
@@ -78,37 +96,142 @@ export class WindoorSyncService {
 
   async getSettings(userId: string): Promise<SyncSettingsResponseDto> {
     const user = await this.usersService.findById(userId);
+    return this.buildSettings(user);
+  }
+
+  private buildSettings(user: UserDocument | null): SyncSettingsResponseDto {
+    const displayName = user?.displayName ?? '';
+    const account = accountParts(displayName);
+    const source = nameSourceOf(user ?? { displayName });
     return {
-      enabled: Boolean(user?.windoorSyncEnabled),
-      names: user?.windoorNames ?? [],
+      available: this.client.isConfigured(),
+      firstName: account.firstName || user?.firstName || '',
+      lastName: account.lastName || user?.lastName || '',
+      // What the account provides is shown but cannot be changed
+      firstNameEditable: !account.firstName,
+      lastNameEditable: !account.lastName,
+      aliases: user?.windoorAliases ?? [],
+      trustFirstName: Boolean(user?.windoorTrustFirstName),
+      allowedNames: scheduleNamesFor(source),
+      // Names that stopped being allowed are not reported
+      names: selectedNames(source, user?.windoorNames).map(
+        (entry) => entry.name,
+      ),
     };
+  }
+
+  /**
+   * An alias is free text, so it must not be another account's full name:
+   * it would show that person's flights to someone else. Aliases already saved
+   * are left alone so nobody is locked out of their own settings.
+   */
+  private async assertAliasesAreNotOtherAccounts(
+    userId: string,
+    user: { windoorAliases?: string[] },
+    aliases: string[],
+  ) {
+    const saved = new Set((user.windoorAliases ?? []).map(normalizeName));
+    const added = aliases.filter((alias) => !saved.has(normalizeName(alias)));
+    if (added.length === 0) return;
+
+    const taken = new Set(
+      (await this.usersService.findOtherDisplayNames(userId)).map(
+        normalizeName,
+      ),
+    );
+    const clash = added.find((alias) => taken.has(normalizeName(alias)));
+    if (clash) {
+      throw new BadRequestException(
+        `The alias "${clash}" is the name of another account`,
+      );
+    }
   }
 
   async updateSettings(
     userId: string,
     dto: UpdateSyncSettingsDto,
   ): Promise<SyncSettingsResponseDto> {
-    const user = await this.usersService.updateWindoorNames(
-      userId,
-      normalizeNames(dto.names),
-    );
-    if (!user) {
-      throw new ForbiddenException('Sync is not enabled for this account');
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+
+    const account = accountParts(user.displayName);
+    const tidy = (value?: string) =>
+      value === undefined ? undefined : value.replace(/\s+/g, ' ').trim();
+    const firstName = tidy(dto.firstName);
+    const lastName = tidy(dto.lastName);
+
+    // What the account provides is not editable; resending it unchanged is fine
+    for (const [label, sent, provided] of [
+      ['first name', firstName, account.firstName],
+      ['surname', lastName, account.lastName],
+    ] as const) {
+      if (
+        sent !== undefined &&
+        provided &&
+        normalizeName(sent) !== normalizeName(provided)
+      ) {
+        throw new BadRequestException(
+          `Your ${label} comes from your account and cannot be changed`,
+        );
+      }
     }
-    return { enabled: true, names: user.windoorNames ?? [] };
+
+    const profile = {
+      firstName: account.firstName
+        ? user.firstName
+        : (firstName ?? user.firstName),
+      lastName: account.lastName ? user.lastName : (lastName ?? user.lastName),
+    };
+    const aliases =
+      dto.aliases === undefined ? undefined : normalizeNames(dto.aliases);
+    if (aliases)
+      await this.assertAliasesAreNotOtherAccounts(userId, user, aliases);
+    const source = {
+      displayName: user.displayName,
+      ...profile,
+      aliases: aliases ?? user.windoorAliases,
+    };
+
+    const allowed = new Set(
+      scheduleNamesFor(source).map((entry) => normalizeName(entry.name)),
+    );
+    // Names sent explicitly must all be allowed; saved ones that stopped being
+    // allowed (an alias or surname removed) are simply dropped
+    const names =
+      dto.names === undefined
+        ? normalizeNames(user.windoorNames ?? []).filter((name) =>
+            allowed.has(normalizeName(name)),
+          )
+        : normalizeNames(dto.names);
+    const rejected = names.filter((name) => !allowed.has(normalizeName(name)));
+    if (rejected.length > 0) {
+      throw new BadRequestException(
+        `Names must come from your account name, your profile or your aliases: ${rejected.join(', ')}`,
+      );
+    }
+
+    const updated = await this.usersService.updateWindoorSettings(userId, {
+      ...(!account.firstName && firstName !== undefined && { firstName }),
+      ...(!account.lastName && lastName !== undefined && { lastName }),
+      ...(aliases !== undefined && { windoorAliases: aliases }),
+      windoorNames: names,
+      ...(dto.trustFirstName !== undefined && {
+        windoorTrustFirstName: dto.trustFirstName,
+      }),
+    });
+    return this.buildSettings(updated);
   }
 
-  /** Runs for every user that has the sync turned on, once a day. */
+  /** Runs for every user that picked names, once a day. */
   @Cron('0 7 * * *', { timeZone: 'Europe/Madrid' })
   async syncDaily(): Promise<void> {
     if (!this.client.isConfigured()) return;
 
     try {
-      const users = await this.usersService.findSyncEnabled();
-      const targets = users.map((user) => ({
-        userId: user._id.toString(),
-        aliases: user.windoorNames ?? [],
-      }));
+      const users = await this.usersService.findWithWindoorNames();
+      const targets = users
+        .map((user) => toTarget(user))
+        .filter((target) => target.names.length > 0);
       if (targets.length === 0) return;
 
       const results = await this.syncMany(targets, {});
@@ -128,15 +251,22 @@ export class WindoorSyncService {
     }
 
     const user = await this.usersService.findById(userId);
-    if (!user?.windoorSyncEnabled) {
-      throw new ForbiddenException('Sync is not enabled for this account');
-    }
-    const aliases = user.windoorNames ?? [];
-    if (aliases.length === 0) {
-      throw new BadRequestException('Set the names you appear under first');
+    if (!user) throw new NotFoundException('User not found');
+
+    // Re-checked on every run, so a name that is no longer allowed is ignored
+    const target = toTarget(user, userId);
+    if (target.names.length === 0) {
+      throw new BadRequestException('Choose the names you appear under first');
     }
 
-    const results = await this.syncMany([{ userId, aliases }], options);
+    // Other users with names are only looked at to spot slots that two
+    // accounts could both claim; nothing is written for them
+    const others = (await this.usersService.findWithWindoorNames())
+      .filter((other) => other._id.toString() !== userId)
+      .map((user) => toTarget(user))
+      .filter((other) => other.names.length > 0);
+
+    const results = await this.syncMany([target], options, others);
     return results.get(userId) as SyncResultDto;
   }
 
@@ -147,6 +277,7 @@ export class WindoorSyncService {
   private async syncMany(
     targets: SyncTarget[],
     options: SyncOptions,
+    observers: SyncTarget[] = [],
   ): Promise<Map<string, SyncResultDto>> {
     const today = toIsoDate(new Date());
     const to = options.to?.slice(0, 10) ?? today;
@@ -198,15 +329,30 @@ export class WindoorSyncService {
 
         const slots = parseDailyPage(page.value);
         for (const target of targets) {
-          const result = results.get(target.userId) as SyncResultDto;
-          result.daysScanned++;
-          await this.processSlots(
-            target.userId,
-            slots,
-            target.aliases,
-            dryRun,
-            result,
-          );
+          (results.get(target.userId) as SyncResultDto).daysScanned++;
+        }
+
+        for (const slot of slots) {
+          const found = [...targets, ...observers].flatMap((target) => {
+            const match = matchSlot(slot, target.names, {
+              trustFirstName: target.trustFirstName,
+            });
+            return match ? [{ target, match }] : [];
+          });
+
+          // Two accounts under the same name: neither can be sure it is theirs
+          const sharedWithOthers = found.length > 1;
+          for (const { target, match } of found) {
+            if (!targets.includes(target)) continue;
+            await this.processSlot(
+              target.userId,
+              slot,
+              match,
+              sharedWithOthers,
+              dryRun,
+              results.get(target.userId) as SyncResultDto,
+            );
+          }
         }
       }
     }
@@ -214,75 +360,79 @@ export class WindoorSyncService {
     return results;
   }
 
-  private async processSlots(
+  private async processSlot(
     userId: string,
-    slots: ParsedSlot[],
-    aliases: string[],
+    slot: ParsedSlot,
+    match: SlotMatch,
+    sharedWithOthers: boolean,
     dryRun: boolean,
     result: SyncResultDto,
   ): Promise<void> {
-    for (const slot of slots) {
-      const match = matchSlot(slot, aliases);
-      if (!match) continue;
+    const externalKey = `windoor:${slot.timestamp}`;
+    const reason = sharedWithOthers
+      ? pickReason([match.reason, 'OTHER_USER'])
+      : match.reason;
+    const note = [
+      `${slot.time} · ${slot.title}`,
+      match.matches > 1 ? `${match.matches} people with your name` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 300);
 
-      const externalKey = `windoor:${slot.timestamp}`;
-      const note = `${slot.time} · ${slot.title}`.slice(0, 300);
+    if (dryRun) {
+      const seen = await this.slotModel.exists({ user: userId, externalKey });
+      if (seen) result.skipped++;
+      else if (reason) result.pending++;
+      else result.imported++;
+      return;
+    }
 
-      if (dryRun) {
-        const seen = await this.slotModel.exists({ user: userId, externalKey });
-        if (seen) result.skipped++;
-        else if (match.requiresConfirmation) result.pending++;
-        else result.imported++;
-        continue;
-      }
-
-      const upserted = await this.slotModel.updateOne(
-        { user: userId, externalKey },
-        {
-          $setOnInsert: {
-            user: userId,
-            externalKey,
-            date: slot.date,
-            time: slot.time,
-            type: match.type,
-            minutes: match.minutes,
-            note,
-            status: match.requiresConfirmation
-              ? SlotStatus.PENDING
-              : SlotStatus.IMPORTED,
-          },
-        },
-        { upsert: true },
-      );
-
-      if (!upserted.upsertedId) {
-        result.skipped++;
-        continue;
-      }
-
-      if (match.requiresConfirmation) {
-        result.pending++;
-        continue;
-      }
-
-      try {
-        const entry = await this.entriesService.create(userId, {
-          type: match.type,
+    const upserted = await this.slotModel.updateOne(
+      { user: userId, externalKey },
+      {
+        $setOnInsert: {
+          user: userId,
+          externalKey,
           date: slot.date,
+          time: slot.time,
+          type: match.type,
           minutes: match.minutes,
           note,
-        });
-        await this.slotModel.updateOne(
-          { _id: upserted.upsertedId },
-          { $set: { entry: entry.id } },
-        );
-        result.imported++;
-      } catch (error) {
-        // Forget the slot so the next sync tries again
-        await this.slotModel.deleteOne({ _id: upserted.upsertedId });
-        this.logger.error(`Could not create entry for ${slot.date}`, error);
-        result.failedDays.push(slot.date);
-      }
+          ...(reason && { reason }),
+          status: reason ? SlotStatus.PENDING : SlotStatus.IMPORTED,
+        },
+      },
+      { upsert: true },
+    );
+
+    if (!upserted.upsertedId) {
+      result.skipped++;
+      return;
+    }
+
+    if (reason) {
+      result.pending++;
+      return;
+    }
+
+    try {
+      const entry = await this.entriesService.create(userId, {
+        type: match.type,
+        date: slot.date,
+        minutes: match.minutes,
+        note,
+      });
+      await this.slotModel.updateOne(
+        { _id: upserted.upsertedId },
+        { $set: { entry: entry.id } },
+      );
+      result.imported++;
+    } catch (error) {
+      // Forget the slot so the next sync tries again
+      await this.slotModel.deleteOne({ _id: upserted.upsertedId });
+      this.logger.error(`Could not create entry for ${slot.date}`, error);
+      result.failedDays.push(slot.date);
     }
   }
 

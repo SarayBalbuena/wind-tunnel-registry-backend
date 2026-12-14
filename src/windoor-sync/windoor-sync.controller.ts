@@ -9,6 +9,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
 import {
   ApiCookieAuth,
@@ -41,6 +42,7 @@ export class WindoorSyncController {
   }
 
   @Put('settings')
+  @UseGuards(ThrottlerGuard)
   @ApiOperation({
     summary: 'Set the names you appear under on the tunnel schedule',
   })
@@ -55,6 +57,7 @@ export class WindoorSyncController {
   }
 
   @Post('windoor')
+  @UseGuards(ThrottlerGuard)
   @HttpCode(200)
   @ApiOperation({
     summary: 'Sync flights from the tunnel schedule (max 31 days per call)',

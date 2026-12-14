@@ -27,14 +27,14 @@ const group = (label: string, flyers: [string, string][]) => `
 
 // Thursday 2026-10-29, Europe/Madrid (CET): 18:30 = 17:30Z, 20:30 = 19:30Z
 export const DAILY_PAGE = `<html><body>
-${panel(1793295000, '18:30', 'PRO - Precio normal - SOUTH', group("1 PRO (30')", [['Saray', "30'"]]))}
+${panel(1793295000, '18:30', 'PRO - Precio normal - SOUTH', group("1 PRO (30')", [['Alex', "30'"]]))}
 ${panel(
   1793296800,
   '19:00',
   'Reserved - Precio normal - SOUTH',
   group("4 FUN (12')", [
     ['Ana Lopez', "3' - wind3 doble"],
-    ['Saray Perez', "3'"],
+    ['Alex Perez', "3'"],
   ]),
 )}
 ${panel(
@@ -42,9 +42,9 @@ ${panel(
   '20:30',
   'Reserved - SOUTH &amp; Co',
   group("3 PRO (65')", [
-    ['Arthur', "30'"],
-    ['Dario', "30'"],
-    ['Saray', "5'"],
+    ['Jordan', "30'"],
+    ['Casey', "30'"],
+    ['Alex', "5'"],
   ]),
 )}
 </body><script>$(function(){ var x = "(5')"; });</script></html>`;

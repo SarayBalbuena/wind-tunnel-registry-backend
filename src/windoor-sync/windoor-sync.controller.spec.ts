@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Request } from 'express';
 import { vi } from 'vitest';
 import { WindoorSyncController } from './windoor-sync.controller';
@@ -23,7 +24,10 @@ describe('WindoorSyncController', () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [WindoorSyncController],
       providers: [{ provide: WindoorSyncService, useValue: mockService }],
-    }).compile();
+    })
+      .overrideGuard(ThrottlerGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
     controller = app.get(WindoorSyncController);
     vi.clearAllMocks();
   });
@@ -38,7 +42,7 @@ describe('WindoorSyncController', () => {
 
     it('should save the names for the authenticated user only', () => {
       mockService.updateSettings.mockReturnValue('saved');
-      const dto = { names: ['Saray'] };
+      const dto = { names: ['Alex'] };
 
       expect(controller.updateSettings(dto, mockRequest)).toBe('saved');
       expect(mockService.updateSettings).toHaveBeenCalledWith('id', dto);

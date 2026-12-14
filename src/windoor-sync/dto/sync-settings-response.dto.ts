@@ -1,12 +1,64 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-export class SyncSettingsResponseDto {
+export class ScheduleNameDto {
+  @ApiProperty({ example: 'Alex Rivera' })
+  name: string;
+
+  @ApiProperty({
+    enum: ['FULL', 'FIRST'],
+    description: 'FIRST is a first name alone, which several people can share',
+  })
+  kind: 'FULL' | 'FIRST';
+
+  @ApiProperty({
+    enum: ['ACCOUNT', 'PROFILE', 'ALIAS'],
+    description:
+      'ACCOUNT comes from the account name; PROFILE from a surname you added; ALIAS from a nickname you added',
+  })
+  origin: 'ACCOUNT' | 'PROFILE' | 'ALIAS';
+
   @ApiProperty({
     description:
-      'Whether the schedule sync is turned on for this account (set by an operator)',
+      'Comes from the account name. Unverified names always need your confirmation.',
   })
-  enabled: boolean;
+  verified: boolean;
+}
 
-  @ApiProperty({ type: [String], example: ['Saray'] })
+export class SyncSettingsResponseDto {
+  @ApiProperty({
+    description: 'Whether the server can read the tunnel schedule right now',
+  })
+  available: boolean;
+
+  @ApiProperty({ example: 'Alex' })
+  firstName: string;
+
+  @ApiProperty({ example: 'Rivera' })
+  lastName: string;
+
+  @ApiProperty({
+    description: 'False when the first name comes from the account',
+  })
+  firstNameEditable: boolean;
+
+  @ApiProperty({
+    description: 'False when the surname(s) come from the account',
+  })
+  lastNameEditable: boolean;
+
+  @ApiProperty({ type: [String], example: ['Lexi'] })
+  aliases: string[];
+
+  @ApiProperty()
+  trustFirstName: boolean;
+
+  @ApiProperty({ type: [ScheduleNameDto] })
+  allowedNames: ScheduleNameDto[];
+
+  @ApiProperty({
+    type: [String],
+    description: 'Names currently used to find your flights',
+    example: ['Alex'],
+  })
   names: string[];
 }

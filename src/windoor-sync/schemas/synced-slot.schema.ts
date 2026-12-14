@@ -45,6 +45,10 @@ export class SyncedSlot {
   @Prop({ type: String })
   note?: string;
 
+  /** Why the slot was only proposed. Absent when it was imported directly. */
+  @Prop({ type: String })
+  reason?: string;
+
   @Prop({ type: String, required: true, enum: SlotStatus })
   status: SlotStatus;
 

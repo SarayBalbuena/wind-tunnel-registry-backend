@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { EntriesModule } from '../entries/entries.module';
 import { UsersModule } from '../users/users.module';
 import { SyncedSlot, SyncedSlotSchema } from './schemas/synced-slot.schema';
@@ -11,6 +12,17 @@ import { WindoorSyncService } from './windoor-sync.service';
   imports: [
     MongooseModule.forFeature([
       { name: SyncedSlot.name, schema: SyncedSlotSchema },
+    ]),
+    // Per user (the guard runs after JwtAuthGuard), shared by the sync and the
+    // settings routes: each sync reads up to 31 pages from the tunnel.
+    ThrottlerModule.forRoot([
+      {
+        name: 'windoor-sync',
+        ttl: 60 * 60 * 1000,
+        limit: 10,
+        getTracker: (req: Record<string, any>) =>
+          String((req.user as { _id?: unknown } | undefined)?._id ?? req.ip),
+      },
     ]),
     EntriesModule,
     UsersModule,

@@ -17,16 +17,28 @@ export class User {
   @Prop({ type: String })
   picture?: string;
 
-  /**
-   * Whether the tunnel schedule sync runs for this user. Not exposed or
-   * editable through the API: an operator turns it on directly in the database.
-   */
-  @Prop({ type: Boolean, default: false })
-  windoorSyncEnabled?: boolean;
+  /** Profile name, editable. Names built from it are never trusted on their own. */
+  @Prop({ type: String })
+  firstName?: string;
 
-  /** Names the user appears under on the tunnel schedule, e.g. "Saray". */
+  /** Profile surname(s), editable. */
+  @Prop({ type: String })
+  lastName?: string;
+
+  /**
+   * Names the user chose to look for on the tunnel schedule. Only names
+   * allowed for the account are ever used (see windoor.identity.ts).
+   */
   @Prop({ type: [String], default: [] })
   windoorNames?: string[];
+
+  /** Nicknames the tunnel registers the user under. Matches always ask first. */
+  @Prop({ type: [String], default: [] })
+  windoorAliases?: string[];
+
+  /** Import first-name-only matches of verified names without asking. */
+  @Prop({ type: Boolean, default: false })
+  windoorTrustFirstName?: boolean;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

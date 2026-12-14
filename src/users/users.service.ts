@@ -70,22 +70,47 @@ export class UsersService implements OnModuleInit {
     }).save();
   }
 
-  /** Users the schedule sync runs for: switched on and with at least one name. */
-  async findSyncEnabled(): Promise<UserDocument[]> {
-    return this.userModel
-      .find({ windoorSyncEnabled: true, 'windoorNames.0': { $exists: true } })
-      .exec();
+  /** Users that picked at least one name for the schedule sync. */
+  async findWithWindoorNames(): Promise<UserDocument[]> {
+    return this.userModel.find({ 'windoorNames.0': { $exists: true } }).exec();
   }
 
-  /** Returns null when the sync is not enabled for this user. */
-  async updateWindoorNames(
+  /** Display names of every other account, to keep aliases from borrowing them. */
+  async findOtherDisplayNames(userId: string): Promise<string[]> {
+    const others = await this.userModel
+      .find({ _id: { $ne: userId } })
+      .select('displayName')
+      .lean()
+      .exec();
+    return others.map((other) => other.displayName).filter(Boolean);
+  }
+
+  /** Saves the profile and sync choices. An empty string clears a profile name. */
+  async updateWindoorSettings(
     userId: string,
-    names: string[],
+    settings: {
+      firstName?: string;
+      lastName?: string;
+      windoorNames?: string[];
+      windoorAliases?: string[];
+      windoorTrustFirstName?: boolean;
+    },
   ): Promise<UserDocument | null> {
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, ''> = {};
+    for (const [key, value] of Object.entries(settings)) {
+      if (value === undefined) continue;
+      if (value === '') $unset[key] = '';
+      else $set[key] = value;
+    }
+
     return this.userModel
-      .findOneAndUpdate(
-        { _id: userId, windoorSyncEnabled: true },
-        { $set: { windoorNames: names } },
+      .findByIdAndUpdate(
+        userId,
+        {
+          ...(Object.keys($set).length > 0 && { $set }),
+          ...(Object.keys($unset).length > 0 && { $unset }),
+        },
         { returnDocument: 'after' },
       )
       .exec();
