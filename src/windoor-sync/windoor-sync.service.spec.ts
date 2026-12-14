@@ -673,6 +673,8 @@ describe('WindoorSyncService', () => {
     it('shows the account name locked and the names it allows', async () => {
       await expect(service.getSettings(userId)).resolves.toEqual({
         available: true,
+        weekdays: [0, 1, 2, 3, 4, 5, 6],
+        autoSync: true,
         firstName: 'Alex',
         lastName: 'Rivera',
         firstNameEditable: false,
@@ -703,6 +705,16 @@ describe('WindoorSyncService', () => {
         lastName: '',
         firstNameEditable: false,
         lastNameEditable: true,
+      });
+    });
+
+    it('tells which weekdays are read and whether the sync is automatic', async () => {
+      client.syncWeekdays.mockReturnValue([4]);
+      client.isAutoSyncEnabled.mockReturnValue(false);
+
+      expect(await service.getSettings(userId)).toMatchObject({
+        weekdays: [4],
+        autoSync: false,
       });
     });
 

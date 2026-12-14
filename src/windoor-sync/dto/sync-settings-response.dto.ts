@@ -30,6 +30,20 @@ export class SyncSettingsResponseDto {
   })
   available: boolean;
 
+  @ApiProperty({
+    type: [Number],
+    example: [4],
+    description:
+      'Weekdays the sync reads, 0 (Sunday) to 6 (Saturday). Other days are never requested.',
+  })
+  weekdays: number[];
+
+  @ApiProperty({
+    description:
+      'Whether the tunnel is also read automatically every morning. When false it is only read on request.',
+  })
+  autoSync: boolean;
+
   @ApiProperty({ example: 'Alex' })
   firstName: string;
 
