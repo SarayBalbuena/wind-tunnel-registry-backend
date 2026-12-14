@@ -12,6 +12,8 @@ describe('WindoorSyncController', () => {
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
     sync: vi.fn(),
+    startHistory: vi.fn(),
+    getHistory: vi.fn(),
     findPending: vi.fn(),
     confirm: vi.fn(),
     dismiss: vi.fn(),
@@ -46,6 +48,24 @@ describe('WindoorSyncController', () => {
 
       expect(controller.updateSettings(dto, mockRequest)).toBe('saved');
       expect(mockService.updateSettings).toHaveBeenCalledWith('id', dto);
+    });
+  });
+
+  describe('history', () => {
+    it('should start the scan for the authenticated user from the given day', () => {
+      mockService.startHistory.mockReturnValue('started');
+
+      expect(controller.startHistory({ from: '2024-01-01' }, mockRequest)).toBe(
+        'started',
+      );
+      expect(mockService.startHistory).toHaveBeenCalledWith('id', '2024-01-01');
+    });
+
+    it('should read the progress of the authenticated user only', () => {
+      mockService.getHistory.mockReturnValue('progress');
+
+      expect(controller.getHistory(mockRequest)).toBe('progress');
+      expect(mockService.getHistory).toHaveBeenCalledWith('id');
     });
   });
 

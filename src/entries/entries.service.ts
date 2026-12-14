@@ -20,6 +20,18 @@ export class EntriesService {
     return mapEntryToResponse(entry);
   }
 
+  /** How many entries the user has on a day for a flight type. */
+  async countOn(
+    userId: string,
+    date: string,
+    type: FlightType,
+  ): Promise<number> {
+    // Dates are stored as typed (a day or a full timestamp): match the day
+    return this.entryModel
+      .countDocuments({ user: userId, type, date: new RegExp(`^${date}`) })
+      .exec();
+  }
+
   async importEntries(
     userId: string,
     entriesDto: CreateEntryDto[],

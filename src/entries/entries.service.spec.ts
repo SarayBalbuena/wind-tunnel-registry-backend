@@ -16,6 +16,7 @@ describe('EntriesService', () => {
   const mockEntryModel = {
     insertMany: vi.fn(),
     find: vi.fn(),
+    countDocuments: vi.fn(),
   };
 
   const mockPaymentsService = {
@@ -42,6 +43,32 @@ describe('EntriesService', () => {
 
     service = module.get(EntriesService);
     vi.clearAllMocks();
+  });
+
+  describe('countOn', () => {
+    it('counts the entries of a flight type on a day, however the date was typed', async () => {
+      mockEntryModel.countDocuments.mockReturnValue({
+        exec: () => Promise.resolve(2),
+      });
+
+      const count = await service.countOn(
+        'user-1',
+        '2026-10-29',
+        FlightType.INDIVIDUAL,
+      );
+
+      expect(count).toBe(2);
+      const filter = mockEntryModel.countDocuments.mock.calls[0][0] as {
+        user: string;
+        type: string;
+        date: RegExp;
+      };
+      expect(filter.user).toBe('user-1');
+      expect(filter.type).toBe('INDIVIDUAL');
+      expect(filter.date.test('2026-10-29')).toBe(true);
+      expect(filter.date.test('2026-10-29T00:00:00.000Z')).toBe(true);
+      expect(filter.date.test('2026-10-30')).toBe(false);
+    });
   });
 
   describe('findAll', () => {

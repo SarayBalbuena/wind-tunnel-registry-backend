@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -8,8 +9,10 @@ import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { EntriesService } from '../entries/entries.service';
+import { FlightType } from '../entries/schemas/entry.schema';
 import { UserDocument } from '../users/schemas/user.schema';
 import { UsersService } from '../users/users.service';
+import { SyncHistoryStatusDto } from './dto/sync-history-status.dto';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
 import { UpdateSyncSettingsDto } from './dto/update-sync-settings.dto';
@@ -33,6 +36,9 @@ import { parseDailyPage, ParsedSlot } from './windoor.parser';
 import { matchSlot, pickReason, SlotMatch } from './windoor.rules';
 
 export const MAX_SYNC_DAYS = 31;
+
+/** The first day of the logbook: nothing earlier is worth scanning. */
+export const HISTORY_START = '2023-09-23';
 const DEFAULT_LOOKBACK_DAYS = 14;
 const CONCURRENCY = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -306,6 +312,7 @@ export class WindoorSyncService {
           imported: 0,
           pending: 0,
           skipped: 0,
+          alreadyLogged: 0,
           failedDays: [],
         },
       ]),
@@ -360,6 +367,28 @@ export class WindoorSyncService {
     return results;
   }
 
+  /**
+   * Whether the logbook holds an entry for that day and type that the sync did
+   * not create. Entries the sync made are linked from the ledger, so a second
+   * flight the same day is still imported.
+   */
+  private async hasManualEntry(
+    userId: string,
+    date: string,
+    type: FlightType,
+  ): Promise<boolean> {
+    const [entries, synced] = await Promise.all([
+      this.entriesService.countOn(userId, date, type),
+      this.slotModel.countDocuments({
+        user: userId,
+        date,
+        type,
+        entry: { $exists: true },
+      }),
+    ]);
+    return entries > synced;
+  }
+
   private async processSlot(
     userId: string,
     slot: ParsedSlot,
@@ -383,10 +412,15 @@ export class WindoorSyncService {
     if (dryRun) {
       const seen = await this.slotModel.exists({ user: userId, externalKey });
       if (seen) result.skipped++;
-      else if (reason) result.pending++;
+      else if (await this.hasManualEntry(userId, slot.date, match.type)) {
+        result.alreadyLogged++;
+      } else if (reason) result.pending++;
       else result.imported++;
       return;
     }
+
+    // Flights the user logged by hand are theirs: never add a second one
+    const logged = await this.hasManualEntry(userId, slot.date, match.type);
 
     const upserted = await this.slotModel.updateOne(
       { user: userId, externalKey },
@@ -400,7 +434,11 @@ export class WindoorSyncService {
           minutes: match.minutes,
           note,
           ...(reason && { reason }),
-          status: reason ? SlotStatus.PENDING : SlotStatus.IMPORTED,
+          status: logged
+            ? SlotStatus.LOGGED
+            : reason
+              ? SlotStatus.PENDING
+              : SlotStatus.IMPORTED,
         },
       },
       { upsert: true },
@@ -408,6 +446,11 @@ export class WindoorSyncService {
 
     if (!upserted.upsertedId) {
       result.skipped++;
+      return;
+    }
+
+    if (logged) {
+      result.alreadyLogged++;
       return;
     }
 
@@ -485,5 +528,101 @@ export class WindoorSyncService {
       .exec();
     if (!slot) throw new NotFoundException('Pending slot not found');
     return { ok: true };
+  }
+
+  private readonly histories = new Map<string, SyncHistoryStatusDto>();
+
+  /** What the last (or current) history scan of the user has done so far. */
+  getHistory(userId: string): SyncHistoryStatusDto {
+    return (
+      this.histories.get(userId) ?? {
+        running: false,
+        chunks: 0,
+        done: 0,
+        imported: 0,
+        pending: 0,
+        alreadyLogged: 0,
+        skipped: 0,
+        failedDays: 0,
+      }
+    );
+  }
+
+  /**
+   * Scans the whole logbook period in the background, 31 days at a time, and
+   * returns at once; progress is read with `getHistory`. Safe to run again:
+   * slots seen before are skipped and the logbook is never duplicated.
+   */
+  async startHistory(
+    userId: string,
+    from: string = HISTORY_START,
+  ): Promise<SyncHistoryStatusDto> {
+    if (!this.client.isConfigured()) {
+      throw new BadRequestException('Windoor sync is not configured');
+    }
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+    if (toTarget(user, userId).names.length === 0) {
+      throw new BadRequestException('Choose the names you appear under first');
+    }
+    if (this.histories.get(userId)?.running) {
+      throw new ConflictException('A history scan is already running');
+    }
+
+    const start = from.slice(0, 10);
+    const to = toIsoDate(new Date());
+    const days = daysBetween(start, to);
+    if (days.length === 0)
+      throw new BadRequestException('"from" is in the future');
+
+    const ranges: { from: string; to: string }[] = [];
+    for (let i = 0; i < days.length; i += MAX_SYNC_DAYS) {
+      const chunk = days.slice(i, i + MAX_SYNC_DAYS);
+      ranges.push({ from: chunk[0], to: chunk[chunk.length - 1] });
+    }
+
+    const status: SyncHistoryStatusDto = {
+      running: true,
+      from: start,
+      to,
+      chunks: ranges.length,
+      done: 0,
+      imported: 0,
+      pending: 0,
+      alreadyLogged: 0,
+      skipped: 0,
+      failedDays: 0,
+    };
+    this.histories.set(userId, status);
+    void this.runHistory(userId, ranges, status);
+    return { ...status };
+  }
+
+  private async runHistory(
+    userId: string,
+    ranges: { from: string; to: string }[],
+    status: SyncHistoryStatusDto,
+  ): Promise<void> {
+    try {
+      for (const range of ranges) {
+        try {
+          const result = await this.sync(userId, range);
+          status.imported += result.imported;
+          status.pending += result.pending;
+          status.alreadyLogged += result.alreadyLogged;
+          status.skipped += result.skipped;
+          status.failedDays += result.failedDays.length;
+        } catch (error) {
+          this.logger.error(
+            `History scan failed for ${range.from}..${range.to}`,
+            error,
+          );
+          status.failedDays += daysBetween(range.from, range.to).length;
+        }
+        status.done++;
+      }
+    } finally {
+      status.running = false;
+    }
   }
 }

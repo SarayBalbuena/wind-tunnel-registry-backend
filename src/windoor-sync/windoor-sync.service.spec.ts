@@ -19,8 +19,9 @@ describe('WindoorSyncService', () => {
     exists: vi.fn(),
     find: vi.fn(),
     findOneAndUpdate: vi.fn(),
+    countDocuments: vi.fn(),
   };
-  const entries = { create: vi.fn() };
+  const entries = { create: vi.fn(), countOn: vi.fn() };
   const client = { isConfigured: vi.fn(), fetchDay: vi.fn() };
   const users = {
     findById: vi.fn(),
@@ -51,6 +52,8 @@ describe('WindoorSyncService', () => {
 
   beforeEach(async () => {
     vi.resetAllMocks();
+    entries.countOn.mockResolvedValue(0);
+    slotModel.countDocuments.mockResolvedValue(0);
     users.findById.mockResolvedValue(trusting);
     users.findWithWindoorNames.mockResolvedValue([]);
     users.findOtherDisplayNames.mockResolvedValue([]);
@@ -179,6 +182,56 @@ describe('WindoorSyncService', () => {
       expect(new Set(owners)).toEqual(new Set([userId]));
     });
 
+    describe('when the logbook already has entries by hand', () => {
+      it('leaves the day alone, even the shared proposal', async () => {
+        client.fetchDay.mockResolvedValue(DAILY_PAGE);
+        slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+        entries.countOn.mockResolvedValue(1);
+
+        const result = await service.sync(userId, oneDay);
+
+        expect(result).toMatchObject({
+          imported: 0,
+          pending: 0,
+          alreadyLogged: 2,
+        });
+        expect(entries.create).not.toHaveBeenCalled();
+        expect(storedSlots().map((slot) => slot.status)).toEqual([
+          'LOGGED',
+          'LOGGED',
+        ]);
+      });
+
+      it('still imports a second flight the sync itself added that day', async () => {
+        client.fetchDay.mockResolvedValue(DAILY_PAGE);
+        slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+        entries.create.mockResolvedValue({ id: 'entry-id' });
+        // One entry on the day, and the ledger already links it
+        entries.countOn.mockResolvedValue(1);
+        slotModel.countDocuments.mockResolvedValue(1);
+
+        const result = await service.sync(userId, oneDay);
+
+        expect(result.alreadyLogged).toBe(0);
+        expect(entries.create).toHaveBeenCalledTimes(1);
+      });
+
+      it('only counts them on a dry run, writing nothing', async () => {
+        client.fetchDay.mockResolvedValue(DAILY_PAGE);
+        slotModel.exists.mockResolvedValue(null);
+        entries.countOn.mockResolvedValue(1);
+
+        const result = await service.sync(userId, { ...oneDay, dryRun: true });
+
+        expect(result).toMatchObject({
+          imported: 0,
+          pending: 0,
+          alreadyLogged: 2,
+        });
+        expect(slotModel.updateOne).not.toHaveBeenCalled();
+      });
+    });
+
     it('skips slots already in the ledger', async () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       slotModel.updateOne.mockResolvedValue({ upsertedId: null });
@@ -264,6 +317,111 @@ describe('WindoorSyncService', () => {
       await expect(service.sync(userId, {})).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('history', () => {
+    const settle = async (userId_: string) => {
+      while (service.getHistory(userId_).running) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    };
+
+    it('scans in ranges of 31 days from the start of the logbook to today', async () => {
+      slotModel.updateOne.mockResolvedValue({ upsertedId: null });
+
+      const started = await service.startHistory(userId);
+      await settle(userId);
+
+      const days =
+        Math.round(
+          (Date.parse(started.to as string) - Date.parse('2023-09-23')) /
+            86_400_000,
+        ) + 1;
+      expect(started).toMatchObject({
+        running: true,
+        from: '2023-09-23',
+        chunks: Math.ceil(days / 31),
+      });
+      const final = service.getHistory(userId);
+      expect(final).toMatchObject({ running: false, done: started.chunks });
+      expect(client.fetchDay).toHaveBeenCalledTimes(days);
+    });
+
+    it('adds up what each range did', async () => {
+      client.fetchDay.mockImplementation((day: string) =>
+        Promise.resolve(day === '2026-10-29' ? DAILY_PAGE : EMPTY_PAGE),
+      );
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      entries.create.mockResolvedValue({ id: 'entry-id' });
+
+      await service.startHistory(userId, '2026-10-01');
+      await settle(userId);
+
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        imported: 1,
+        pending: 1,
+        failedDays: 0,
+      });
+    });
+
+    it('counts the days it could not read and keeps going', async () => {
+      client.fetchDay.mockRejectedValue(new Error('down'));
+
+      await service.startHistory(userId, '2026-12-01');
+      await settle(userId);
+
+      const status = service.getHistory(userId);
+      expect(status.running).toBe(false);
+      expect(status.failedDays).toBeGreaterThan(0);
+      expect(status.done).toBe(status.chunks);
+    });
+
+    it('refuses to start a second scan while one is running', async () => {
+      let release: (page: string) => void = () => undefined;
+      client.fetchDay.mockReturnValue(
+        new Promise<string>((resolve) => {
+          release = resolve;
+        }),
+      );
+
+      await service.startHistory(userId, '2026-12-01');
+
+      await expect(service.startHistory(userId, '2026-12-01')).rejects.toThrow(
+        /already running/,
+      );
+      release(EMPTY_PAGE);
+      await settle(userId);
+    });
+
+    it('does not start when not configured, without names, or for a future start', async () => {
+      client.isConfigured.mockReturnValue(false);
+      await expect(service.startHistory(userId)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      client.isConfigured.mockReturnValue(true);
+      users.findById.mockResolvedValue({ ...trusting, windoorNames: [] });
+      await expect(service.startHistory(userId)).rejects.toThrow(
+        /Choose the names/,
+      );
+
+      users.findById.mockResolvedValue(trusting);
+      await expect(service.startHistory(userId, '2999-01-01')).rejects.toThrow(
+        /future/,
+      );
+      users.findById.mockResolvedValue(null);
+      await expect(service.startHistory(userId)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('reports an idle scan before any run', () => {
+      expect(service.getHistory('someone-else')).toMatchObject({
+        running: false,
+        chunks: 0,
+      });
     });
   });
 
