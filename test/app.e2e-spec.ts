@@ -8,6 +8,7 @@ import { Entry } from '../src/entries/schemas/entry.schema';
 import { Purchase } from '../src/purchases/schemas/purchase.schema';
 import { User } from '../src/users/schemas/user.schema';
 import { UsedMagicLink } from '../src/auth/schemas/used-magic-link.schema';
+import { SyncedSlot } from '../src/windoor-sync/schemas/synced-slot.schema';
 import { vi } from 'vitest';
 
 describe('AppController (e2e)', () => {
@@ -38,6 +39,8 @@ describe('AppController (e2e)', () => {
       .overrideProvider(getModelToken(User.name))
       .useValue(mockModel)
       .overrideProvider(getModelToken(UsedMagicLink.name))
+      .useValue(mockModel)
+      .overrideProvider(getModelToken(SyncedSlot.name))
       .useValue(mockModel)
       .compile();
 

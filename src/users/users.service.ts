@@ -70,6 +70,12 @@ export class UsersService implements OnModuleInit {
     }).save();
   }
 
+  async findByEmail(rawEmail: string): Promise<UserDocument | null> {
+    return this.userModel
+      .findOne({ email: rawEmail.trim().toLowerCase() })
+      .exec();
+  }
+
   async findById(id: string): Promise<UserDocument | null> {
     return this.userModel.findById(id).exec();
   }

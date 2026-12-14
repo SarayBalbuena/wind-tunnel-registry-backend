@@ -58,6 +58,11 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    SMTP_USER=your_smtp_user
    SMTP_PASS=your_smtp_password
    MAIL_FROM="Wind Tunnel <no-reply@example.com>"
+   # Windoor schedule sync (optional; disabled when WINDOOR_TOKEN is unset)
+   WINDOOR_BASE_URL=https://back.barcelona.windoor-realfly.com
+   WINDOOR_TOKEN=your_backoffice_token   # secret, never commit
+   WINDOOR_FLYER_NAMES=Saray,Saray Balbuena   # names you appear under, comma separated
+   WINDOOR_SYNC_USER_EMAIL=you@example.com    # user that receives the daily sync
    ```
 
 4. **Run the application:**
