@@ -16,6 +16,17 @@ export class User {
 
   @Prop({ type: String })
   picture?: string;
+
+  /**
+   * Whether the tunnel schedule sync runs for this user. Not exposed or
+   * editable through the API: an operator turns it on directly in the database.
+   */
+  @Prop({ type: Boolean, default: false })
+  windoorSyncEnabled?: boolean;
+
+  /** Names the user appears under on the tunnel schedule, e.g. "Saray". */
+  @Prop({ type: [String], default: [] })
+  windoorNames?: string[];
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

@@ -1,0 +1,95 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import {
+  ApiCookieAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { UserDocument } from '../users/schemas/user.schema';
+import { PendingSlotResponseDto } from './dto/pending-slot-response.dto';
+import { SyncResultDto } from './dto/sync-result.dto';
+import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
+import { SyncWindoorDto } from './dto/sync-windoor.dto';
+import { UpdateSyncSettingsDto } from './dto/update-sync-settings.dto';
+import { WindoorSyncService } from './windoor-sync.service';
+
+@ApiTags('Windoor sync')
+@ApiCookieAuth('access_token')
+@Controller('sync')
+@UseGuards(JwtAuthGuard)
+export class WindoorSyncController {
+  constructor(private readonly service: WindoorSyncService) {}
+
+  @Get('settings')
+  @ApiOperation({ summary: 'Schedule sync settings of the user' })
+  @ApiResponse({ status: 200, type: SyncSettingsResponseDto })
+  getSettings(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.getSettings(user._id.toString());
+  }
+
+  @Put('settings')
+  @ApiOperation({
+    summary: 'Set the names you appear under on the tunnel schedule',
+  })
+  @ApiResponse({ status: 200, type: SyncSettingsResponseDto })
+  @ApiResponse({
+    status: 403,
+    description: 'Sync is not enabled for this user',
+  })
+  updateSettings(@Body() dto: UpdateSyncSettingsDto, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.updateSettings(user._id.toString(), dto);
+  }
+
+  @Post('windoor')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Sync flights from the tunnel schedule (max 31 days per call)',
+  })
+  @ApiResponse({ status: 200, type: SyncResultDto })
+  sync(@Body() dto: SyncWindoorDto, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.sync(user._id.toString(), dto);
+  }
+
+  @Get('pending')
+  @ApiOperation({
+    summary: 'Shared sessions detected, waiting for confirmation',
+  })
+  @ApiResponse({ status: 200, type: [PendingSlotResponseDto] })
+  findPending(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.findPending(user._id.toString());
+  }
+
+  @Post('pending/:id/confirm')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Confirm a detected session and create its entry' })
+  confirm(@Param('id') id: string, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.confirm(id, user._id.toString());
+  }
+
+  @Post('pending/:id/dismiss')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Dismiss a detected session; it will not come back',
+  })
+  dismiss(@Param('id') id: string, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.dismiss(id, user._id.toString());
+  }
+}

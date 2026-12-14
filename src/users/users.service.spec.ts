@@ -5,6 +5,11 @@ import { User } from './schemas/user.schema';
 
 describe('UsersService', () => {
   let service: UsersService;
+  const userModel = {
+    find: vi.fn(),
+    findOneAndUpdate: vi.fn(),
+  };
+  const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
   const collection = {
     indexes: vi.fn(),
     dropIndex: vi.fn(),
@@ -16,7 +21,10 @@ describe('UsersService', () => {
     const module = await Test.createTestingModule({
       providers: [
         UsersService,
-        { provide: getModelToken(User.name), useValue: { collection } },
+        {
+          provide: getModelToken(User.name),
+          useValue: { collection, ...userModel },
+        },
       ],
     }).compile();
     service = module.get(UsersService);
@@ -53,6 +61,33 @@ describe('UsersService', () => {
       collection.indexes.mockRejectedValue(new Error('no connection'));
 
       await expect(service.onModuleInit()).resolves.toBeUndefined();
+    });
+  });
+
+  describe('findSyncEnabled', () => {
+    it('only asks for enabled users that have at least one name', async () => {
+      userModel.find.mockReturnValue(exec([{ email: 'a@b.c' }]));
+
+      await expect(service.findSyncEnabled()).resolves.toHaveLength(1);
+      expect(userModel.find).toHaveBeenCalledWith({
+        windoorSyncEnabled: true,
+        'windoorNames.0': { $exists: true },
+      });
+    });
+  });
+
+  describe('updateWindoorNames', () => {
+    it('only updates users that have the sync enabled', async () => {
+      userModel.findOneAndUpdate.mockReturnValue(exec(null));
+
+      await expect(
+        service.updateWindoorNames('user-id', ['Saray']),
+      ).resolves.toBeNull();
+      expect(userModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: 'user-id', windoorSyncEnabled: true },
+        { $set: { windoorNames: ['Saray'] } },
+        { returnDocument: 'after' },
+      );
     });
   });
 });

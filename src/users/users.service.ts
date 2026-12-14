@@ -70,6 +70,27 @@ export class UsersService implements OnModuleInit {
     }).save();
   }
 
+  /** Users the schedule sync runs for: switched on and with at least one name. */
+  async findSyncEnabled(): Promise<UserDocument[]> {
+    return this.userModel
+      .find({ windoorSyncEnabled: true, 'windoorNames.0': { $exists: true } })
+      .exec();
+  }
+
+  /** Returns null when the sync is not enabled for this user. */
+  async updateWindoorNames(
+    userId: string,
+    names: string[],
+  ): Promise<UserDocument | null> {
+    return this.userModel
+      .findOneAndUpdate(
+        { _id: userId, windoorSyncEnabled: true },
+        { $set: { windoorNames: names } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+  }
+
   async findById(id: string): Promise<UserDocument | null> {
     return this.userModel.findById(id).exec();
   }
