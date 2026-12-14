@@ -20,6 +20,8 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UserDocument } from '../users/schemas/user.schema';
 import { PendingSlotResponseDto } from './dto/pending-slot-response.dto';
+import { SyncHistoryDto } from './dto/sync-history.dto';
+import { SyncHistoryStatusDto } from './dto/sync-history-status.dto';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
 import { SyncWindoorDto } from './dto/sync-windoor.dto';
@@ -66,6 +68,28 @@ export class WindoorSyncController {
   sync(@Body() dto: SyncWindoorDto, @Req() req: Request) {
     const user = req.user as UserDocument;
     return this.service.sync(user._id.toString(), dto);
+  }
+
+  @Post('windoor/history')
+  @UseGuards(ThrottlerGuard)
+  @HttpCode(202)
+  @ApiOperation({
+    summary:
+      'Scan the whole history in the background; read the progress with GET',
+  })
+  @ApiResponse({ status: 202, type: SyncHistoryStatusDto })
+  @ApiResponse({ status: 409, description: 'A scan is already running' })
+  startHistory(@Body() dto: SyncHistoryDto, @Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.startHistory(user._id.toString(), dto.from);
+  }
+
+  @Get('windoor/history')
+  @ApiOperation({ summary: 'Progress of the history scan' })
+  @ApiResponse({ status: 200, type: SyncHistoryStatusDto })
+  getHistory(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.getHistory(user._id.toString());
   }
 
   @Get('pending')

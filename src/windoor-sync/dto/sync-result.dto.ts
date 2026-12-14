@@ -23,6 +23,12 @@ export class SyncResultDto {
   skipped: number;
 
   @ApiProperty({
+    description:
+      'Slots left alone because the logbook already had an entry for that day and flight type',
+  })
+  alreadyLogged: number;
+
+  @ApiProperty({
     type: [String],
     description: 'Days that could not be read; the next sync retries them',
   })

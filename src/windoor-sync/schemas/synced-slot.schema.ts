@@ -10,6 +10,8 @@ export enum SlotStatus {
   /** An entry was created (automatically or after confirming). */
   IMPORTED = 'IMPORTED',
   DISMISSED = 'DISMISSED',
+  /** The logbook already had an entry for that day and type, so nothing was created. */
+  LOGGED = 'LOGGED',
 }
 
 /**

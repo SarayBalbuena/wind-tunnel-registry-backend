@@ -63,6 +63,9 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # (plus a surname they may add when the account has none). Only unambiguous full-name
    # matches are imported; first-name-only, typed, repeated or shared matches wait for
    # confirmation. See GET/PUT /sync/settings.
+   # POST /sync/windoor/history scans everything since 2023-09-23 in the background
+   # (GET /sync/windoor/history shows the progress). Days where the logbook already
+   # has an entry of that flight type are left alone.
    WINDOOR_BASE_URL=https://back.barcelona.windoor-realfly.com
    WINDOOR_TOKEN=your_backoffice_token   # secret, never commit
    ```
