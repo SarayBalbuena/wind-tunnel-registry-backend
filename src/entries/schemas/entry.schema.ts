@@ -29,6 +29,10 @@ export class Entry {
 
   @Prop({ type: String })
   note?: string;
+
+  /** Manual price of this entry, used for what is still owed. */
+  @Prop({ type: Number, min: 0 })
+  price?: number;
 }
 
 export const EntrySchema = SchemaFactory.createForClass(Entry);

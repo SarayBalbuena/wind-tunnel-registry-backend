@@ -11,6 +11,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { TotalFlightTimeDto } from './dto/total-flight-time.dto';
+import { PaymentStatusDto } from '../payments/dto/payment-status.dto';
+import { PaymentsService } from '../payments/payments.service';
 import { TotalFlightTimeByTypeDto } from './dto/total-flight-time-by-type.dto';
 
 @ApiTags('Reports')
@@ -18,7 +20,10 @@ import { TotalFlightTimeByTypeDto } from './dto/total-flight-time-by-type.dto';
 @Controller('reports')
 @UseGuards(JwtAuthGuard)
 export class ReportsController {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(
+    private readonly reportsService: ReportsService,
+    private readonly paymentsService: PaymentsService,
+  ) {}
 
   @Get('total')
   @ApiOperation({ summary: 'Get total flight time' })
@@ -51,5 +56,17 @@ export class ReportsController {
   ) {
     const user = req.user as UserDocument;
     return this.reportsService.totalFlightTimeByType(user._id.toString(), date);
+  }
+
+  @Get('payments')
+  @ApiOperation({
+    summary: 'Get how much of the flown time is covered by purchases',
+    description:
+      'Per flight type: flown, covered, uncovered, pack balance, amount paid and estimated amount owed (null when a price is unknown).',
+  })
+  @ApiResponse({ status: 200, type: PaymentStatusDto })
+  getPayments(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.paymentsService.getPaymentStatus(user._id.toString());
   }
 }

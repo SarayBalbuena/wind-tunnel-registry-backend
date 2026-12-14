@@ -6,6 +6,7 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
 
 - **Authentication:** Google OAuth2 integration and JWT-based session management (via cookies).
 - **Flight Entries:** Create, list, update, and delete flight time entries. Supports bulk import.
+- **Purchases & payments:** Register packs and bundles (with a known or manual price); the API reports which flights are covered, partly covered or unpaid, and what is still owed.
 - **Reports:** Generate summaries of flight time by type (Individual, Coaching, Shared, etc.).
 - **User Management:** Automatic user profile creation on first login.
 - **API Documentation:** Fully interactive Swagger UI.

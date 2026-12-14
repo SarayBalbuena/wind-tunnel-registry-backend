@@ -5,6 +5,7 @@ import { Types } from 'mongoose';
 import { EntriesService } from './entries.service';
 import { Entry, FlightType } from './schemas/entry.schema';
 import { CreateEntryDto } from './dto/create-entry.dto';
+import { PaymentsService } from '../payments/payments.service';
 
 describe('EntriesService', () => {
   let service: EntriesService;
@@ -14,6 +15,11 @@ describe('EntriesService', () => {
 
   const mockEntryModel = {
     insertMany: vi.fn(),
+    find: vi.fn(),
+  };
+
+  const mockPaymentsService = {
+    getCoverage: vi.fn(),
   };
 
   const makeDoc = (id: string, dto: CreateEntryDto) => ({
@@ -30,11 +36,43 @@ describe('EntriesService', () => {
       providers: [
         EntriesService,
         { provide: getModelToken(Entry.name), useValue: mockEntryModel },
+        { provide: PaymentsService, useValue: mockPaymentsService },
       ],
     }).compile();
 
     service = module.get(EntriesService);
     vi.clearAllMocks();
+  });
+
+  describe('findAll', () => {
+    it('should add the coverage of each entry, computed over all entries', async () => {
+      const docs = [
+        makeDoc('entry0', {
+          type: FlightType.INDIVIDUAL,
+          date: '2026-03-02',
+          minutes: 15,
+        }),
+        makeDoc('entry1', {
+          type: FlightType.SHARED,
+          date: '2026-03-01',
+          minutes: 10,
+        }),
+      ];
+      mockEntryModel.find.mockReturnValue({
+        sort: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue(docs),
+        }),
+      });
+      mockPaymentsService.getCoverage.mockResolvedValue({
+        byEntry: new Map([['entry0', { status: 'PAID' }]]),
+      });
+
+      const result = await service.findAll(userId, '2026-03-02');
+
+      expect(mockPaymentsService.getCoverage).toHaveBeenCalledWith(userId);
+      expect(result[0].coverage).toEqual({ status: 'PAID' });
+      expect(result[1].coverage).toBeUndefined();
+    });
   });
 
   describe('importEntries', () => {

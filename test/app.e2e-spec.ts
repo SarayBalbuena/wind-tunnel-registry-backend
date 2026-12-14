@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Entry } from '../src/entries/schemas/entry.schema';
+import { Purchase } from '../src/purchases/schemas/purchase.schema';
 import { User } from '../src/users/schemas/user.schema';
 import { UsedMagicLink } from '../src/auth/schemas/used-magic-link.schema';
 import { vi } from 'vitest';
@@ -31,6 +32,8 @@ describe('AppController (e2e)', () => {
       .overrideProvider(getConnectionToken())
       .useValue(mockConnection)
       .overrideProvider(getModelToken(Entry.name))
+      .useValue(mockModel)
+      .overrideProvider(getModelToken(Purchase.name))
       .useValue(mockModel)
       .overrideProvider(getModelToken(User.name))
       .useValue(mockModel)

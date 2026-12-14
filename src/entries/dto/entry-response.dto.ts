@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { EntryCoverageDto } from '../../payments/dto/payment-status.dto';
 import { FlightType } from '../schemas/entry.schema';
 
 export class EntryResponseDto {
@@ -33,4 +34,17 @@ export class EntryResponseDto {
     example: 'Great session!',
   })
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'Manual price of this flight',
+    example: 75,
+  })
+  price?: number;
+
+  @ApiPropertyOptional({
+    type: EntryCoverageDto,
+    description:
+      'How purchases cover this flight. Only in the list (GET /entries).',
+  })
+  coverage?: EntryCoverageDto;
 }
