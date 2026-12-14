@@ -70,6 +70,7 @@ describe('WindoorSyncService', () => {
       ],
     }).compile();
     service = module.get(WindoorSyncService);
+    service.historyPauseMs = 0;
   });
 
   describe('sync', () => {
@@ -279,6 +280,18 @@ describe('WindoorSyncService', () => {
       expect(result.failedDays).toContain('2026-10-29');
     });
 
+    it('keeps reading when some days fail on a normal sync', async () => {
+      client.fetchDay.mockRejectedValue(new Error('down'));
+
+      const result = await service.sync(userId, {
+        from: '2026-10-01',
+        to: '2026-10-20',
+      });
+
+      expect(client.fetchDay).toHaveBeenCalledTimes(20);
+      expect(result.failedDays).toHaveLength(20);
+    });
+
     it('rejects ranges over 31 days', async () => {
       await expect(
         service.sync(userId, { from: '2026-01-01', to: '2026-03-01' }),
@@ -367,14 +380,18 @@ describe('WindoorSyncService', () => {
     });
 
     it('counts the days it could not read and keeps going', async () => {
-      client.fetchDay.mockRejectedValue(new Error('down'));
+      client.fetchDay.mockImplementation((day: string) =>
+        day === '2026-12-03'
+          ? Promise.reject(new Error('timeout'))
+          : Promise.resolve(EMPTY_PAGE),
+      );
 
       await service.startHistory(userId, '2026-12-01');
       await settle(userId);
 
       const status = service.getHistory(userId);
-      expect(status.running).toBe(false);
-      expect(status.failedDays).toBeGreaterThan(0);
+      expect(status).toMatchObject({ running: false, failedDays: 1 });
+      expect(status.stopped).toBeUndefined();
       expect(status.done).toBe(status.chunks);
     });
 
@@ -415,6 +432,89 @@ describe('WindoorSyncService', () => {
       await expect(service.startHistory(userId)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('reads one day at a time, so the tunnel is not hammered', async () => {
+      let inFlight = 0;
+      let peak = 0;
+      client.fetchDay.mockImplementation(async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        inFlight -= 1;
+        return EMPTY_PAGE;
+      });
+
+      await service.startHistory(userId, '2026-11-20');
+      await settle(userId);
+
+      expect(peak).toBe(1);
+    });
+
+    it('pauses between days when a pause is set', async () => {
+      service.historyPauseMs = 20;
+      client.fetchDay.mockResolvedValue(EMPTY_PAGE);
+      const started = Date.now();
+
+      await service.startHistory(
+        userId,
+        new Date(Date.now() - 4 * 86_400_000).toISOString().slice(0, 10),
+      );
+      await settle(userId);
+
+      // 5 days, a pause between each pair
+      expect(Date.now() - started).toBeGreaterThanOrEqual(75);
+    });
+
+    it('stops when asked, after the day it is reading', async () => {
+      let reads = 0;
+      client.fetchDay.mockImplementation(() => {
+        reads += 1;
+        if (reads === 3) service.cancelHistory(userId);
+        return Promise.resolve(EMPTY_PAGE);
+      });
+
+      await service.startHistory(userId, '2026-10-01');
+      await settle(userId);
+
+      expect(reads).toBeLessThan(10);
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        stopped: 'CANCELLED',
+      });
+    });
+
+    it('does nothing when cancelling with no scan running', () => {
+      expect(service.cancelHistory('idle-user')).toMatchObject({
+        running: false,
+      });
+      expect(service.getHistory('idle-user').stopped).toBeUndefined();
+    });
+
+    it('gives up when the tunnel stops answering, instead of trying every day', async () => {
+      client.fetchDay.mockRejectedValue(new Error('down'));
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      // 5 failed days in a row, out of more than a thousand
+      expect(client.fetchDay).toHaveBeenCalledTimes(5);
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        stopped: 'UNREACHABLE',
+      });
+    });
+
+    it('lets a new scan start after one was stopped', async () => {
+      client.fetchDay.mockRejectedValue(new Error('down'));
+      await service.startHistory(userId);
+      await settle(userId);
+
+      client.fetchDay.mockResolvedValue(EMPTY_PAGE);
+      await service.startHistory(userId, '2026-12-10');
+      await settle(userId);
+
+      expect(service.getHistory(userId).stopped).toBeUndefined();
     });
 
     it('reports an idle scan before any run', () => {

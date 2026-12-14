@@ -39,6 +39,11 @@ export const MAX_SYNC_DAYS = 31;
 
 /** The first day of the logbook: nothing earlier is worth scanning. */
 export const HISTORY_START = '2023-09-23';
+
+/** A full scan is slow on purpose: one day at a time, with a pause. */
+const HISTORY_CONCURRENCY = 1;
+const HISTORY_PAUSE_MS = 400;
+const HISTORY_ABORT_AFTER_FAILURES = 5;
 const DEFAULT_LOOKBACK_DAYS = 14;
 const CONCURRENCY = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -73,7 +78,25 @@ interface SyncOptions {
   from?: string;
   to?: string;
   dryRun?: boolean;
+  /** Days read at once. Defaults to a few; the history scan reads one. */
+  concurrency?: number;
+  /** Pause after each batch, so a long scan is gentle with the tunnel. */
+  pauseMs?: number;
+  /** Give up after this many batches in a row where nothing could be read. */
+  abortAfterFailures?: number;
+  /** Checked between batches; true ends the run early. */
+  shouldStop?: () => boolean;
 }
+
+/** The tunnel stopped answering: keep going would only make things worse. */
+export class TunnelUnreachableError extends Error {
+  constructor() {
+    super('The tunnel stopped answering');
+  }
+}
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Trims, collapses spaces and drops empty or repeated names (ignoring case). */
 export const normalizeNames = (names: string[]): string[] => {
@@ -318,11 +341,24 @@ export class WindoorSyncService {
       ]),
     );
 
-    for (let i = 0; i < days.length; i += CONCURRENCY) {
-      const batch = days.slice(i, i + CONCURRENCY);
+    const step = Math.max(1, options.concurrency ?? CONCURRENCY);
+    let failedInARow = 0;
+    for (let i = 0; i < days.length; i += step) {
+      if (options.shouldStop?.()) break;
+      const batch = days.slice(i, i + step);
       const pages = await Promise.allSettled(
         batch.map((day) => this.client.fetchDay(day)),
       );
+
+      failedInARow = pages.every((page) => page.status === 'rejected')
+        ? failedInARow + 1
+        : 0;
+      if (
+        options.abortAfterFailures &&
+        failedInARow >= options.abortAfterFailures
+      ) {
+        throw new TunnelUnreachableError();
+      }
 
       // Sequential on purpose: a day's slots write to the same collections
       for (const [index, page] of pages.entries()) {
@@ -361,6 +397,10 @@ export class WindoorSyncService {
             );
           }
         }
+      }
+
+      if (options.pauseMs && i + step < days.length) {
+        await sleep(options.pauseMs);
       }
     }
 
@@ -531,6 +571,17 @@ export class WindoorSyncService {
   }
 
   private readonly histories = new Map<string, SyncHistoryStatusDto>();
+  private readonly cancelRequests = new Set<string>();
+
+  /** Pause between days of a full scan. Public so tests can skip it. */
+  historyPauseMs = HISTORY_PAUSE_MS;
+
+  /** Asks a running scan to stop; it ends after the day it is reading. */
+  cancelHistory(userId: string): SyncHistoryStatusDto {
+    const status = this.getHistory(userId);
+    if (status.running) this.cancelRequests.add(userId);
+    return { ...status };
+  }
 
   /** What the last (or current) history scan of the user has done so far. */
   getHistory(userId: string): SyncHistoryStatusDto {
@@ -603,16 +654,34 @@ export class WindoorSyncService {
     ranges: { from: string; to: string }[],
     status: SyncHistoryStatusDto,
   ): Promise<void> {
+    const shouldStop = () => this.cancelRequests.has(userId);
     try {
       for (const range of ranges) {
+        if (shouldStop()) {
+          status.stopped = 'CANCELLED';
+          break;
+        }
         try {
-          const result = await this.sync(userId, range);
+          const result = await this.sync(userId, {
+            ...range,
+            concurrency: HISTORY_CONCURRENCY,
+            pauseMs: this.historyPauseMs,
+            abortAfterFailures: HISTORY_ABORT_AFTER_FAILURES,
+            shouldStop,
+          });
           status.imported += result.imported;
           status.pending += result.pending;
           status.alreadyLogged += result.alreadyLogged;
           status.skipped += result.skipped;
           status.failedDays += result.failedDays.length;
         } catch (error) {
+          if (error instanceof TunnelUnreachableError) {
+            this.logger.warn(
+              'History scan stopped: the tunnel is not answering',
+            );
+            status.stopped = 'UNREACHABLE';
+            break;
+          }
           this.logger.error(
             `History scan failed for ${range.from}..${range.to}`,
             error,
@@ -621,7 +690,9 @@ export class WindoorSyncService {
         }
         status.done++;
       }
+      if (shouldStop() && !status.stopped) status.stopped = 'CANCELLED';
     } finally {
+      this.cancelRequests.delete(userId);
       status.running = false;
     }
   }

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -82,6 +83,16 @@ export class WindoorSyncController {
   startHistory(@Body() dto: SyncHistoryDto, @Req() req: Request) {
     const user = req.user as UserDocument;
     return this.service.startHistory(user._id.toString(), dto.from);
+  }
+
+  @Delete('windoor/history')
+  @ApiOperation({
+    summary: 'Stop the history scan; it ends after the day it is reading',
+  })
+  @ApiResponse({ status: 200, type: SyncHistoryStatusDto })
+  cancelHistory(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.cancelHistory(user._id.toString());
   }
 
   @Get('windoor/history')
