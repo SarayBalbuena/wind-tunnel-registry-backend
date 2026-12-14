@@ -1,18 +1,49 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+export class ScheduleNameDto {
+  @ApiProperty({ example: 'Alex Rivera' })
+  name: string;
+
+  @ApiProperty({
+    enum: ['FULL', 'FIRST'],
+    description: 'FIRST is a first name alone, which several people can share',
+  })
+  kind: 'FULL' | 'FIRST';
+
+  @ApiProperty({
+    description:
+      'Comes from the account name. Unverified names always need your confirmation.',
+  })
+  verified: boolean;
+}
+
 export class SyncSettingsResponseDto {
   @ApiProperty({
     description: 'Whether the server can read the tunnel schedule right now',
   })
   available: boolean;
 
+  @ApiProperty({ example: 'Alex' })
+  firstName: string;
+
+  @ApiProperty({ example: 'Rivera' })
+  lastName: string;
+
   @ApiProperty({
-    type: [String],
-    description:
-      'Names this account may use, derived from the account name. Nothing else is accepted.',
-    example: ['Alex Rivera', 'Alex'],
+    description: 'False when the first name comes from the account',
   })
-  allowedNames: string[];
+  firstNameEditable: boolean;
+
+  @ApiProperty({
+    description: 'False when the surname(s) come from the account',
+  })
+  lastNameEditable: boolean;
+
+  @ApiProperty()
+  trustFirstName: boolean;
+
+  @ApiProperty({ type: [ScheduleNameDto] })
+  allowedNames: ScheduleNameDto[];
 
   @ApiProperty({
     type: [String],

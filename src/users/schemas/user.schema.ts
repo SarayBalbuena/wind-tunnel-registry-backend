@@ -17,12 +17,24 @@ export class User {
   @Prop({ type: String })
   picture?: string;
 
+  /** Profile name, editable. Names built from it are never trusted on their own. */
+  @Prop({ type: String })
+  firstName?: string;
+
+  /** Profile surname(s), editable. */
+  @Prop({ type: String })
+  lastName?: string;
+
   /**
-   * Names the user appears under on the tunnel schedule. Only names that
-   * match the account name are ever used (see windoor.identity.ts).
+   * Names the user chose to look for on the tunnel schedule. Only names
+   * allowed for the account are ever used (see windoor.identity.ts).
    */
   @Prop({ type: [String], default: [] })
   windoorNames?: string[];
+
+  /** Import first-name-only matches of verified names without asking. */
+  @Prop({ type: Boolean, default: false })
+  windoorTrustFirstName?: boolean;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

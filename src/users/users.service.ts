@@ -75,14 +75,31 @@ export class UsersService implements OnModuleInit {
     return this.userModel.find({ 'windoorNames.0': { $exists: true } }).exec();
   }
 
-  async updateWindoorNames(
+  /** Saves the profile and sync choices. An empty string clears a profile name. */
+  async updateWindoorSettings(
     userId: string,
-    names: string[],
+    settings: {
+      firstName?: string;
+      lastName?: string;
+      windoorNames?: string[];
+      windoorTrustFirstName?: boolean;
+    },
   ): Promise<UserDocument | null> {
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, ''> = {};
+    for (const [key, value] of Object.entries(settings)) {
+      if (value === undefined) continue;
+      if (value === '') $unset[key] = '';
+      else $set[key] = value;
+    }
+
     return this.userModel
       .findByIdAndUpdate(
         userId,
-        { $set: { windoorNames: names } },
+        {
+          ...(Object.keys($set).length > 0 && { $set }),
+          ...(Object.keys($unset).length > 0 && { $unset }),
+        },
         { returnDocument: 'after' },
       )
       .exec();

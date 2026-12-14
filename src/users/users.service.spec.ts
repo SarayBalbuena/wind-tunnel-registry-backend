@@ -75,11 +75,32 @@ describe('UsersService', () => {
     });
   });
 
-  describe('updateWindoorNames', () => {
-    it('saves the names of that user only', async () => {
+  describe('updateWindoorSettings', () => {
+    it('sets the values and clears the empty ones', async () => {
       userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));
 
-      await service.updateWindoorNames('user-id', ['Alex']);
+      await service.updateWindoorSettings('user-id', {
+        lastName: '',
+        windoorNames: ['Alex'],
+        windoorTrustFirstName: false,
+      });
+
+      expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        'user-id',
+        {
+          $set: { windoorNames: ['Alex'], windoorTrustFirstName: false },
+          $unset: { lastName: '' },
+        },
+        { returnDocument: 'after' },
+      );
+    });
+
+    it('leaves out what was not sent', async () => {
+      userModel.findByIdAndUpdate.mockReturnValue(exec({ email: 'a@b.c' }));
+
+      await service.updateWindoorSettings('user-id', {
+        windoorNames: ['Alex'],
+      });
 
       expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
         'user-id',

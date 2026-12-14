@@ -1,59 +1,139 @@
 import {
-  allowedScheduleNames,
-  namesAllowedFor,
+  accountNames,
+  accountParts,
   normalizeName,
+  profileNames,
+  scheduleNamesFor,
+  selectedNames,
 } from './windoor.identity';
 
-describe('allowedScheduleNames', () => {
+describe('accountNames', () => {
   it('allows the full name and the first name', () => {
-    expect(allowedScheduleNames('Alex Rivera')).toEqual([
-      'Alex Rivera',
-      'Alex',
-    ]);
+    expect(accountNames('Alex Rivera')).toEqual(['Alex Rivera', 'Alex']);
   });
 
   it('allows a single name once', () => {
-    expect(allowedScheduleNames('Alex')).toEqual(['Alex']);
+    expect(accountNames('Alex')).toEqual(['Alex']);
   });
 
   it('keeps letters only, so an email-style name is not a person name', () => {
-    expect(allowedScheduleNames('arivera93')).toEqual(['arivera']);
-    expect(allowedScheduleNames('alex.rivera')).toEqual([
-      'alex rivera',
-      'alex',
-    ]);
+    expect(accountNames('arivera93')).toEqual(['arivera']);
+    expect(accountNames('alex.rivera')).toEqual(['alex rivera', 'alex']);
   });
 
   it('allows nothing when the account name has no usable letters', () => {
-    expect(allowedScheduleNames('1234')).toEqual([]);
-    expect(allowedScheduleNames('')).toEqual([]);
+    expect(accountNames('1234')).toEqual([]);
+    expect(accountNames('')).toEqual([]);
   });
 
   it('keeps accents', () => {
-    expect(allowedScheduleNames('Zoë Álvarez')).toEqual(['Zoë Álvarez', 'Zoë']);
+    expect(accountNames('Zoë Álvarez')).toEqual(['Zoë Álvarez', 'Zoë']);
   });
 });
 
-describe('namesAllowedFor', () => {
-  it('keeps names that match the account name, ignoring case and accents', () => {
-    expect(namesAllowedFor('Zoë Álvarez', ['zoe', 'ZOE ALVAREZ'])).toEqual([
-      'zoe',
-      'ZOE ALVAREZ',
+describe('accountParts', () => {
+  it('splits the first name from the surname(s)', () => {
+    expect(accountParts('Alex Rivera Gómez')).toEqual({
+      firstName: 'Alex',
+      lastName: 'Rivera Gómez',
+    });
+  });
+
+  it('has no surname when the account name is one word', () => {
+    expect(accountParts('Alex')).toEqual({ firstName: 'Alex', lastName: '' });
+  });
+
+  it('has nothing when there are no letters', () => {
+    expect(accountParts('1234')).toEqual({ firstName: '', lastName: '' });
+  });
+});
+
+describe('profileNames', () => {
+  it('builds the ways a schedule may write a name', () => {
+    expect(profileNames('Maria José', 'López Ruiz')).toEqual([
+      'Maria José López Ruiz',
+      'Maria José López',
+      'Maria López',
+      'Maria José',
+      'Maria',
     ]);
   });
 
-  it('drops names that belong to someone else', () => {
+  it('gives only the first name without a surname', () => {
+    expect(profileNames('Alex')).toEqual(['Alex']);
+  });
+
+  it('gives nothing without a first name', () => {
+    expect(profileNames('', 'Rivera')).toEqual([]);
+  });
+});
+
+describe('scheduleNamesFor', () => {
+  it('verifies every name that comes from the account name', () => {
+    expect(scheduleNamesFor({ displayName: 'Alex Rivera' })).toEqual([
+      { name: 'Alex Rivera', kind: 'FULL', verified: true },
+      { name: 'Alex', kind: 'FIRST', verified: true },
+    ]);
+  });
+
+  it('verifies the first surname alone when the account has two', () => {
+    const names = scheduleNamesFor({ displayName: 'Alex Rivera Gómez' });
+
+    expect(names.find((entry) => entry.name === 'Alex Rivera')).toMatchObject({
+      verified: true,
+    });
+  });
+
+  it('does not verify names that depend on a surname typed in the profile', () => {
+    const names = scheduleNamesFor({
+      displayName: 'Alex',
+      lastName: 'Rivera',
+    });
+
+    expect(names).toEqual([
+      { name: 'Alex', kind: 'FIRST', verified: true },
+      { name: 'Alex Rivera', kind: 'FULL', verified: false },
+    ]);
+  });
+
+  it('ignores profile names the account already provides', () => {
+    const names = scheduleNamesFor({
+      displayName: 'Alex Rivera',
+      firstName: 'Sam',
+      lastName: 'Torres',
+    });
+
+    expect(names.map((entry) => entry.name)).toEqual(['Alex Rivera', 'Alex']);
+  });
+
+  it('builds a profile first name only when the account has none', () => {
+    const names = scheduleNamesFor({ displayName: '1234', firstName: 'Alex' });
+
+    expect(names).toEqual([{ name: 'Alex', kind: 'FIRST', verified: false }]);
+  });
+});
+
+describe('selectedNames', () => {
+  const source = { displayName: 'Alex Rivera' };
+
+  it('keeps saved names that are allowed, ignoring case and accents', () => {
     expect(
-      namesAllowedFor('Alex Rivera', ['Alex', 'Sam Torres', 'Rivera']),
-    ).toEqual(['Alex']);
+      selectedNames({ displayName: 'Zoë Álvarez' }, ['zoe', 'ZOE ALVAREZ']),
+    ).toHaveLength(2);
+  });
+
+  it('drops names that belong to someone else', () => {
+    expect(selectedNames(source, ['Alex', 'Sam Torres', 'Rivera'])).toEqual([
+      { name: 'Alex', kind: 'FIRST', verified: true },
+    ]);
   });
 
   it('does not accept a name that merely contains the account name', () => {
-    expect(namesAllowedFor('Alex Rivera', ['Alex Perez'])).toEqual([]);
+    expect(selectedNames(source, ['Alex Perez'])).toEqual([]);
   });
 
   it('accepts nothing when there are no names', () => {
-    expect(namesAllowedFor('Alex Rivera')).toEqual([]);
+    expect(selectedNames(source)).toEqual([]);
   });
 });
 
