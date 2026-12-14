@@ -2,11 +2,22 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class SyncSettingsResponseDto {
   @ApiProperty({
-    description:
-      'Whether the schedule sync is turned on for this account (set by an operator)',
+    description: 'Whether the server can read the tunnel schedule right now',
   })
-  enabled: boolean;
+  available: boolean;
 
-  @ApiProperty({ type: [String], example: ['Saray'] })
+  @ApiProperty({
+    type: [String],
+    description:
+      'Names this account may use, derived from the account name. Nothing else is accepted.',
+    example: ['Saray Balbuena', 'Saray'],
+  })
+  allowedNames: string[];
+
+  @ApiProperty({
+    type: [String],
+    description: 'Names currently used to find your flights',
+    example: ['Saray'],
+  })
   names: string[];
 }

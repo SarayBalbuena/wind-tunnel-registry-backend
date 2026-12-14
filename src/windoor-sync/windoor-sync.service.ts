@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -21,6 +20,7 @@ import {
   SyncedSlotDocument,
 } from './schemas/synced-slot.schema';
 import { WindoorClient } from './windoor.client';
+import { allowedScheduleNames, namesAllowedFor } from './windoor.identity';
 import { parseDailyPage, ParsedSlot } from './windoor.parser';
 import { matchSlot } from './windoor.rules';
 
@@ -78,9 +78,12 @@ export class WindoorSyncService {
 
   async getSettings(userId: string): Promise<SyncSettingsResponseDto> {
     const user = await this.usersService.findById(userId);
+    const displayName = user?.displayName ?? '';
     return {
-      enabled: Boolean(user?.windoorSyncEnabled),
-      names: user?.windoorNames ?? [],
+      available: this.client.isConfigured(),
+      allowedNames: allowedScheduleNames(displayName),
+      // Names that stopped matching the account name are not reported
+      names: namesAllowedFor(displayName, user?.windoorNames),
     };
   }
 
@@ -88,14 +91,20 @@ export class WindoorSyncService {
     userId: string,
     dto: UpdateSyncSettingsDto,
   ): Promise<SyncSettingsResponseDto> {
-    const user = await this.usersService.updateWindoorNames(
-      userId,
-      normalizeNames(dto.names),
-    );
-    if (!user) {
-      throw new ForbiddenException('Sync is not enabled for this account');
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+
+    const names = normalizeNames(dto.names);
+    const allowed = namesAllowedFor(user.displayName, names);
+    const rejected = names.filter((name) => !allowed.includes(name));
+    if (rejected.length > 0) {
+      throw new BadRequestException(
+        `Names must match your account name: ${rejected.join(', ')}`,
+      );
     }
-    return { enabled: true, names: user.windoorNames ?? [] };
+
+    await this.usersService.updateWindoorNames(userId, names);
+    return this.getSettings(userId);
   }
 
   /** Runs for every user that has the sync turned on, once a day. */
@@ -104,11 +113,13 @@ export class WindoorSyncService {
     if (!this.client.isConfigured()) return;
 
     try {
-      const users = await this.usersService.findSyncEnabled();
-      const targets = users.map((user) => ({
-        userId: user._id.toString(),
-        aliases: user.windoorNames ?? [],
-      }));
+      const users = await this.usersService.findWithWindoorNames();
+      const targets = users
+        .map((user) => ({
+          userId: user._id.toString(),
+          aliases: namesAllowedFor(user.displayName, user.windoorNames),
+        }))
+        .filter((target) => target.aliases.length > 0);
       if (targets.length === 0) return;
 
       const results = await this.syncMany(targets, {});
@@ -128,12 +139,12 @@ export class WindoorSyncService {
     }
 
     const user = await this.usersService.findById(userId);
-    if (!user?.windoorSyncEnabled) {
-      throw new ForbiddenException('Sync is not enabled for this account');
-    }
-    const aliases = user.windoorNames ?? [];
+    if (!user) throw new NotFoundException('User not found');
+
+    // Re-checked on every run, so a name that no longer matches the account is ignored
+    const aliases = namesAllowedFor(user.displayName, user.windoorNames);
     if (aliases.length === 0) {
-      throw new BadRequestException('Set the names you appear under first');
+      throw new BadRequestException('Choose the names you appear under first');
     }
 
     const results = await this.syncMany([{ userId, aliases }], options);

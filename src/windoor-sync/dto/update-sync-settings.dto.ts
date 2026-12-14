@@ -11,8 +11,8 @@ export class UpdateSyncSettingsDto {
   @ApiProperty({
     type: [String],
     description:
-      'Names you appear under on the tunnel schedule, matched whole. An empty list pauses the sync.',
-    example: ['Saray', 'Saray Balbuena'],
+      'Names to look for on the tunnel schedule. Each one must match your account name (see allowedNames). An empty list pauses the sync.',
+    example: ['Saray'],
     maxItems: 5,
   })
   @IsArray()

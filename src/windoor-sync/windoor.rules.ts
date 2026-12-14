@@ -1,4 +1,5 @@
 import { FlightType } from '../entries/schemas/entry.schema';
+import { normalizeName } from './windoor.identity';
 import { ParsedSlot } from './windoor.parser';
 
 export interface SlotMatch {
@@ -10,14 +11,6 @@ export interface SlotMatch {
 
 const THURSDAY = 4;
 const SHARED_FROM = '20:30';
-
-const normalize = (name: string) =>
-  name
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
 
 /** Zero-padded HH:MM strings compare correctly as text. */
 const padTime = (time: string) => time.padStart(5, '0');
@@ -35,9 +28,9 @@ export function matchSlot(
   slot: ParsedSlot,
   aliases: string[],
 ): SlotMatch | null {
-  const wanted = new Set(aliases.map(normalize));
+  const wanted = new Set(aliases.map(normalizeName));
   const minutes = slot.flyers
-    .filter((flyer) => wanted.has(normalize(flyer.name)))
+    .filter((flyer) => wanted.has(normalizeName(flyer.name)))
     .reduce((sum, flyer) => sum + flyer.minutes, 0);
 
   if (minutes <= 0) return null;
