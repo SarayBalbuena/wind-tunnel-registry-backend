@@ -134,6 +134,8 @@ export class WindoorSyncService {
     const source = nameSourceOf(user ?? { displayName });
     return {
       available: this.client.isConfigured(),
+      weekdays: this.client.syncWeekdays(),
+      autoSync: this.client.isAutoSyncEnabled(),
       firstName: account.firstName || user?.firstName || '',
       lastName: account.lastName || user?.lastName || '',
       // What the account provides is shown but cannot be changed
