@@ -254,7 +254,8 @@ export class WindoorSyncService {
   /** Runs for every user that picked names, once a day. */
   @Cron('0 7 * * *', { timeZone: 'Europe/Madrid' })
   async syncDaily(): Promise<void> {
-    if (!this.client.isConfigured()) return;
+    // Opt-in: by default the tunnel is only read when a user asks for it
+    if (!this.client.isConfigured() || !this.client.isAutoSyncEnabled()) return;
 
     try {
       const users = await this.usersService.findWithWindoorNames();
@@ -315,14 +316,15 @@ export class WindoorSyncService {
       toIsoDate(new Date(Date.parse(to) - DEFAULT_LOOKBACK_DAYS * DAY_MS));
     const dryRun = options.dryRun ?? false;
 
-    const days = daysBetween(from, to);
-    if (days.length === 0)
+    const calendar = daysBetween(from, to);
+    if (calendar.length === 0)
       throw new BadRequestException('"from" is after "to"');
-    if (days.length > MAX_SYNC_DAYS) {
+    if (calendar.length > MAX_SYNC_DAYS) {
       throw new BadRequestException(
         `Sync at most ${MAX_SYNC_DAYS} days per request`,
       );
     }
+    const days = this.readableDays(calendar);
 
     const results = new Map<string, SyncResultDto>(
       targets.map((target) => [
@@ -405,6 +407,14 @@ export class WindoorSyncService {
     }
 
     return results;
+  }
+
+  /** Only the weekdays the sync is set to read; the rest are never requested. */
+  private readableDays(days: string[]): string[] {
+    const weekdays = this.client.syncWeekdays();
+    return days.filter((day) =>
+      weekdays.includes(new Date(`${day}T00:00:00Z`).getUTCDay()),
+    );
   }
 
   /**
@@ -686,7 +696,9 @@ export class WindoorSyncService {
             `History scan failed for ${range.from}..${range.to}`,
             error,
           );
-          status.failedDays += daysBetween(range.from, range.to).length;
+          status.failedDays += this.readableDays(
+            daysBetween(range.from, range.to),
+          ).length;
         }
         status.done++;
       }

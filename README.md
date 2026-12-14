@@ -68,6 +68,9 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # has an entry of that flight type are left alone.
    WINDOOR_BASE_URL=https://back.barcelona.windoor-realfly.com
    WINDOOR_TOKEN=your_backoffice_token   # secret, never commit
+   # The tunnel is only read when a user asks ("Sync now" / "Scan full history"), and only on
+   # Thursdays. Optional: WINDOOR_SYNC_WEEKDAYS=1,4 (0=Sunday ... 6=Saturday, or *) and
+   # WINDOOR_AUTO_SYNC=true to also run the daily 07:00 sync.
    ```
 
 4. **Run the application:**
