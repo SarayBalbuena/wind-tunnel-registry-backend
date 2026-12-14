@@ -22,7 +22,12 @@ describe('WindoorSyncService', () => {
     countDocuments: vi.fn(),
   };
   const entries = { create: vi.fn(), countOn: vi.fn() };
-  const client = { isConfigured: vi.fn(), fetchDay: vi.fn() };
+  const client = {
+    isConfigured: vi.fn(),
+    isAutoSyncEnabled: vi.fn(),
+    syncWeekdays: vi.fn(),
+    fetchDay: vi.fn(),
+  };
   const users = {
     findById: vi.fn(),
     findWithWindoorNames: vi.fn(),
@@ -41,6 +46,13 @@ describe('WindoorSyncService', () => {
   const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
   const oneDay = { from: '2026-10-29', to: '2026-10-29' };
 
+  /** Waits for the background history scan of a user to end. */
+  const settle = async (userId_: string) => {
+    while (service.getHistory(userId_).running) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
+
   /** What the ledger was asked to store, by slot time. */
   const storedSlots = () =>
     slotModel.updateOne.mock.calls
@@ -58,6 +70,9 @@ describe('WindoorSyncService', () => {
     users.findWithWindoorNames.mockResolvedValue([]);
     users.findOtherDisplayNames.mockResolvedValue([]);
     client.isConfigured.mockReturnValue(true);
+    client.isAutoSyncEnabled.mockReturnValue(true);
+    // Every day by default; the Thursday tests narrow it
+    client.syncWeekdays.mockReturnValue([0, 1, 2, 3, 4, 5, 6]);
     client.fetchDay.mockResolvedValue(EMPTY_PAGE);
 
     const module: TestingModule = await Test.createTestingModule({
@@ -280,6 +295,52 @@ describe('WindoorSyncService', () => {
       expect(result.failedDays).toContain('2026-10-29');
     });
 
+    describe('when it only reads Thursdays', () => {
+      beforeEach(() => client.syncWeekdays.mockReturnValue([4]));
+
+      it('asks the tunnel for the Thursdays of the range only', async () => {
+        const result = await service.sync(userId, {
+          from: '2026-10-26',
+          to: '2026-11-08',
+        });
+
+        expect(
+          client.fetchDay.mock.calls.map(([day]) => day as string),
+        ).toEqual(['2026-10-29', '2026-11-05']);
+        expect(result.daysScanned).toBe(2);
+      });
+
+      it('reads nothing, without failing, for a range with no Thursday', async () => {
+        const result = await service.sync(userId, {
+          from: '2026-10-30',
+          to: '2026-11-04',
+        });
+
+        expect(client.fetchDay).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ daysScanned: 0, imported: 0 });
+      });
+
+      it('still rejects a range that is too long or backwards', async () => {
+        await expect(
+          service.sync(userId, { from: '2026-10-01', to: '2026-12-01' }),
+        ).rejects.toThrow(/at most 31/);
+        await expect(
+          service.sync(userId, { from: '2026-11-05', to: '2026-11-01' }),
+        ).rejects.toThrow(/after/);
+      });
+
+      it('scans the whole history in about a hundred and seventy requests', async () => {
+        await service.startHistory(userId);
+        await settle(userId);
+
+        const days = client.fetchDay.mock.calls.map(([day]) => day as string);
+        expect(days.every((day) => new Date(day).getUTCDay() === 4)).toBe(true);
+        expect(days[0]).toBe('2023-09-28');
+        expect(days.length).toBeGreaterThan(150);
+        expect(days.length).toBeLessThan(200);
+      });
+    });
+
     it('keeps reading when some days fail on a normal sync', async () => {
       client.fetchDay.mockRejectedValue(new Error('down'));
 
@@ -334,12 +395,6 @@ describe('WindoorSyncService', () => {
   });
 
   describe('history', () => {
-    const settle = async (userId_: string) => {
-      while (service.getHistory(userId_).running) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    };
-
     it('scans in ranges of 31 days from the start of the logbook to today', async () => {
       slotModel.updateOne.mockResolvedValue({ upsertedId: null });
 
@@ -593,6 +648,18 @@ describe('WindoorSyncService', () => {
       users.findWithWindoorNames.mockResolvedValue([]);
       await service.syncDaily();
       expect(client.fetchDay).not.toHaveBeenCalled();
+    });
+
+    it('does nothing unless the automatic sync is turned on', async () => {
+      client.isAutoSyncEnabled.mockReturnValue(false);
+      users.findWithWindoorNames.mockResolvedValue([
+        { _id: userId, ...trusting },
+      ]);
+
+      await service.syncDaily();
+
+      expect(client.fetchDay).not.toHaveBeenCalled();
+      expect(users.findWithWindoorNames).not.toHaveBeenCalled();
     });
 
     it('does nothing when the tunnel is not configured', async () => {

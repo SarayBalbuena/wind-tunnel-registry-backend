@@ -12,6 +12,27 @@ export class WindoorClient {
     return Boolean(this.config.get<string>('WINDOOR_TOKEN'));
   }
 
+  /**
+   * Weekdays the sync reads, 0 (Sunday) to 6 (Saturday). Thursday by default:
+   * that is when the flights are, and every other day is a wasted request to
+   * the tunnel. `WINDOOR_SYNC_WEEKDAYS` takes a list such as "1,4", or "*".
+   */
+  syncWeekdays(): number[] {
+    const raw = this.config.get<string>('WINDOOR_SYNC_WEEKDAYS')?.trim() ?? '';
+    if (raw === '*') return [0, 1, 2, 3, 4, 5, 6];
+    const days = raw
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => /^[0-6]$/.test(part))
+      .map(Number);
+    return days.length ? [...new Set(days)] : [4];
+  }
+
+  /** The daily automatic sync is opt-in: `WINDOOR_AUTO_SYNC=true`. */
+  isAutoSyncEnabled(): boolean {
+    return this.config.get<string>('WINDOOR_AUTO_SYNC') === 'true';
+  }
+
   /** @param date YYYY-MM-DD */
   async fetchDay(date: string): Promise<string> {
     const base = this.config.get<string>('WINDOOR_BASE_URL');
