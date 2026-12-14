@@ -4,7 +4,11 @@ import { getModelToken } from '@nestjs/mongoose';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EntriesService } from '../entries/entries.service';
 import { UsersService } from '../users/users.service';
-import { normalizeNames, WindoorSyncService } from './windoor-sync.service';
+import {
+  normalizeNames,
+  sanitizeWeekdays,
+  WindoorSyncService,
+} from './windoor-sync.service';
 import { WindoorClient } from './windoor.client';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
@@ -192,9 +196,9 @@ describe('WindoorSyncService', () => {
 
       await service.sync(userId, oneDay);
 
-      const owners = slotModel.updateOne.mock.calls.map(
-        ([filter]) => (filter as { user: string }).user,
-      );
+      const owners = slotModel.updateOne.mock.calls
+        .map(([filter]) => (filter as { user?: string }).user)
+        .filter(Boolean);
       expect(new Set(owners)).toEqual(new Set([userId]));
     });
 
@@ -338,6 +342,48 @@ describe('WindoorSyncService', () => {
         expect(days[0]).toBe('2023-09-28');
         expect(days.length).toBeGreaterThan(150);
         expect(days.length).toBeLessThan(200);
+      });
+    });
+
+    describe('when the user chose their own days', () => {
+      it('reads those days instead of the server default', async () => {
+        client.syncWeekdays.mockReturnValue([4]);
+        users.findById.mockResolvedValue({
+          ...trusting,
+          windoorWeekdays: [2, 6],
+        });
+
+        await service.sync(userId, { from: '2026-10-26', to: '2026-11-01' });
+
+        expect(
+          client.fetchDay.mock.calls.map(([day]) => day as string),
+        ).toEqual(['2026-10-27', '2026-10-31']);
+      });
+
+      it('scans the whole history on their days', async () => {
+        client.syncWeekdays.mockReturnValue([4]);
+        users.findById.mockResolvedValue({ ...trusting, windoorWeekdays: [0] });
+
+        await service.startHistory(userId);
+        await settle(userId);
+
+        const days = client.fetchDay.mock.calls.map(([day]) => day as string);
+        expect(days.every((day) => new Date(day).getUTCDay() === 0)).toBe(true);
+        expect(days.length).toBeGreaterThan(150);
+      });
+
+      it('ignores invalid saved days and falls back to the default', async () => {
+        client.syncWeekdays.mockReturnValue([4]);
+        users.findById.mockResolvedValue({
+          ...trusting,
+          windoorWeekdays: [9, -1],
+        });
+
+        await service.sync(userId, { from: '2026-10-26', to: '2026-11-01' });
+
+        expect(
+          client.fetchDay.mock.calls.map(([day]) => day as string),
+        ).toEqual(['2026-10-29']);
       });
     });
 
@@ -650,6 +696,46 @@ describe('WindoorSyncService', () => {
       expect(client.fetchDay).not.toHaveBeenCalled();
     });
 
+    it('reads the days of every user and gives each only their own', async () => {
+      client.fetchDay.mockImplementation((day: string) =>
+        Promise.resolve(day === '2026-10-29' ? DAILY_PAGE : EMPTY_PAGE),
+      );
+      client.syncWeekdays.mockReturnValue([4]);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      entries.create.mockResolvedValue({ id: 'entry-id' });
+      const thursdayUser = { _id: 'u-thu', ...trusting };
+      const tuesdayUser = {
+        _id: 'u-tue',
+        ...trusting,
+        windoorWeekdays: [2],
+      };
+      users.findWithWindoorNames.mockResolvedValue([thursdayUser, tuesdayUser]);
+
+      // The daily sync looks at the last two weeks: put the fixture inside them
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-11-02T08:00:00Z'),
+      });
+      try {
+        await service.syncDaily();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Thursdays and Tuesdays are read once each
+      const read = client.fetchDay.mock.calls.map(([day]) => day as string);
+      expect(
+        read.every((day) => [2, 4].includes(new Date(day).getUTCDay())),
+      ).toBe(true);
+      expect(new Set(read).size).toBe(read.length);
+      // Only the Thursday user got the Thursday flights
+      const owners = slotModel.updateOne.mock.calls
+        .map(([filter]) => (filter as { user?: string }).user)
+        .filter(Boolean);
+      expect(owners.length).toBeGreaterThan(0);
+      expect(new Set(owners)).toEqual(new Set(['u-thu']));
+    });
+
     it('does nothing unless the automatic sync is turned on', async () => {
       client.isAutoSyncEnabled.mockReturnValue(false);
       users.findWithWindoorNames.mockResolvedValue([
@@ -706,6 +792,18 @@ describe('WindoorSyncService', () => {
         firstNameEditable: false,
         lastNameEditable: true,
       });
+    });
+
+    it('reports the days the user chose, or the server default', async () => {
+      client.syncWeekdays.mockReturnValue([4]);
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorWeekdays: [6, 2],
+      });
+      expect((await service.getSettings(userId)).weekdays).toEqual([2, 6]);
+
+      users.findById.mockResolvedValue({ ...trusting, windoorWeekdays: [] });
+      expect((await service.getSettings(userId)).weekdays).toEqual([4]);
     });
 
     it('tells which weekdays are read and whether the sync is automatic', async () => {
@@ -844,6 +942,27 @@ describe('WindoorSyncService', () => {
         expect(users.updateWindoorSettings).toHaveBeenCalled();
       });
 
+      it('saves the days the user flies, sorted and without repeats', async () => {
+        users.updateWindoorSettings.mockResolvedValue(trusting);
+
+        await service.updateSettings(userId, { weekdays: [6, 2, 6] });
+
+        expect(users.updateWindoorSettings).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({ windoorWeekdays: [2, 6] }),
+        );
+      });
+
+      it('leaves the days alone when they are not sent', async () => {
+        users.updateWindoorSettings.mockResolvedValue(trusting);
+
+        await service.updateSettings(userId, { trustFirstName: true });
+
+        expect(users.updateWindoorSettings.mock.calls[0][1]).not.toHaveProperty(
+          'windoorWeekdays',
+        );
+      });
+
       it('drops a saved alias from the names when the alias is removed', async () => {
         users.findById.mockResolvedValue({
           ...trusting,
@@ -956,6 +1075,18 @@ describe('WindoorSyncService', () => {
       await expect(service.dismiss('x', userId)).rejects.toThrow(
         NotFoundException,
       );
+    });
+  });
+
+  describe('sanitizeWeekdays', () => {
+    it('keeps valid weekdays sorted, without repeats', () => {
+      expect(sanitizeWeekdays([6, 2, 2, 0])).toEqual([0, 2, 6]);
+    });
+
+    it('drops invalid ones and returns nothing when none are left', () => {
+      expect(sanitizeWeekdays([7, -1, 1.5])).toBeUndefined();
+      expect(sanitizeWeekdays([])).toBeUndefined();
+      expect(sanitizeWeekdays(undefined)).toBeUndefined();
     });
   });
 

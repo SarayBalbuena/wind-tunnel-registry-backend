@@ -34,7 +34,7 @@ export class SyncSettingsResponseDto {
     type: [Number],
     example: [4],
     description:
-      'Weekdays the sync reads, 0 (Sunday) to 6 (Saturday). Other days are never requested.',
+      'Weekdays read for you, 0 (Sunday) to 6 (Saturday): the ones you chose, or the server default. Other days are never requested.',
   })
   weekdays: number[];
 

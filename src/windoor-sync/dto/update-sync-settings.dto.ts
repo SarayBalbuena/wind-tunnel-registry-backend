@@ -1,12 +1,16 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -38,6 +42,23 @@ export class UpdateSyncSettingsDto {
   @Matches(NAME_PATTERN, { message: 'lastName has invalid characters' })
   @IsOptional()
   lastName?: string;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    description:
+      'Weekdays you fly, 0 (Sunday) to 6 (Saturday). Only these days are read from the tunnel for you.',
+    example: [4],
+    minItems: 1,
+    maxItems: 7,
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(6, { each: true })
+  @IsOptional()
+  weekdays?: number[];
 
   @ApiPropertyOptional({
     type: [String],

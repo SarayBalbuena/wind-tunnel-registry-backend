@@ -32,6 +32,10 @@ export class User {
   @Prop({ type: [String], default: [] })
   windoorNames?: string[];
 
+  /** Weekdays the user flies (0 Sunday … 6 Saturday). Empty uses the server default. */
+  @Prop({ type: [Number], default: [] })
+  windoorWeekdays?: number[];
+
   /** Nicknames the tunnel registers the user under. Matches always ask first. */
   @Prop({ type: [String], default: [] })
   windoorAliases?: string[];

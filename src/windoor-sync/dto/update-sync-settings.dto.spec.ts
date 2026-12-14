@@ -30,4 +30,21 @@ describe('UpdateSyncSettingsDto', () => {
       'lastName',
     ]);
   });
+
+  it('accepts the days a user flies', async () => {
+    await expect(errorsFor({ weekdays: [4] })).resolves.toEqual([]);
+    await expect(
+      errorsFor({ weekdays: [0, 1, 2, 3, 4, 5, 6] }),
+    ).resolves.toEqual([]);
+  });
+
+  it('rejects no days, days out of range, or not whole numbers', async () => {
+    await expect(errorsFor({ weekdays: [] })).resolves.toEqual(['weekdays']);
+    await expect(errorsFor({ weekdays: [7] })).resolves.toEqual(['weekdays']);
+    await expect(errorsFor({ weekdays: [-1] })).resolves.toEqual(['weekdays']);
+    await expect(errorsFor({ weekdays: [1.5] })).resolves.toEqual(['weekdays']);
+    await expect(
+      errorsFor({ weekdays: [0, 1, 2, 3, 4, 5, 6, 0] }),
+    ).resolves.toEqual(['weekdays']);
+  });
 });
