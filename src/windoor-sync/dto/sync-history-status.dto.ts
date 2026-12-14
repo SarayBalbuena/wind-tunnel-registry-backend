@@ -32,4 +32,11 @@ export class SyncHistoryStatusDto {
     description: 'Days the tunnel could not be read for; run the scan again',
   })
   failedDays: number;
+
+  @ApiPropertyOptional({
+    enum: ['CANCELLED', 'UNREACHABLE'],
+    description:
+      'Why the scan ended early: you stopped it, or the tunnel stopped answering',
+  })
+  stopped?: 'CANCELLED' | 'UNREACHABLE';
 }

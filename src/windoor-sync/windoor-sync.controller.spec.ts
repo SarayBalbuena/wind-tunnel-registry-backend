@@ -14,6 +14,7 @@ describe('WindoorSyncController', () => {
     sync: vi.fn(),
     startHistory: vi.fn(),
     getHistory: vi.fn(),
+    cancelHistory: vi.fn(),
     findPending: vi.fn(),
     confirm: vi.fn(),
     dismiss: vi.fn(),
@@ -59,6 +60,13 @@ describe('WindoorSyncController', () => {
         'started',
       );
       expect(mockService.startHistory).toHaveBeenCalledWith('id', '2024-01-01');
+    });
+
+    it('should stop the scan of the authenticated user only', () => {
+      mockService.cancelHistory.mockReturnValue('stopping');
+
+      expect(controller.cancelHistory(mockRequest)).toBe('stopping');
+      expect(mockService.cancelHistory).toHaveBeenCalledWith('id');
     });
 
     it('should read the progress of the authenticated user only', () => {
