@@ -66,7 +66,7 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # POST /sync/windoor/history scans everything since 2023-09-23 in the background
    # (GET /sync/windoor/history shows the progress). Days where the logbook already
    # has an entry of that flight type are left alone.
-   WINDOOR_BASE_URL=https://back.barcelona.windoor-realfly.com
+   WINDOOR_BASE_URL=https://your-tunnel-backoffice.example   # ask the tunnel admin; do not commit the real host
    WINDOOR_TOKEN=your_backoffice_token   # secret, never commit
    # The tunnel is only read when a user asks ("Sync now" / "Scan full history"), and only on
    # Thursdays. Optional: WINDOOR_SYNC_WEEKDAYS=1,4 (0=Sunday ... 6=Saturday, or *) is the default for users
