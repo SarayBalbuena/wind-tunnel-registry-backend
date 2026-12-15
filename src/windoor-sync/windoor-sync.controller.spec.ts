@@ -2,7 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { Request } from 'express';
 import { vi } from 'vitest';
-import { WindoorSyncController } from './windoor-sync.controller';
+import {
+  HISTORY_THROTTLE_TTL_MS,
+  WindoorSyncController,
+} from './windoor-sync.controller';
 import { WindoorSyncService } from './windoor-sync.service';
 
 describe('WindoorSyncController', () => {
@@ -33,6 +36,19 @@ describe('WindoorSyncController', () => {
       .compile();
     controller = app.get(WindoorSyncController);
     vi.clearAllMocks();
+  });
+
+  describe('history throttle', () => {
+    it('allows a full scan only twice a day per user', () => {
+      const handler = (controller as unknown as Record<string, object>)
+        .startHistory;
+      expect(Reflect.getMetadata('THROTTLER:LIMITwindoor-sync', handler)).toBe(
+        2,
+      );
+      expect(Reflect.getMetadata('THROTTLER:TTLwindoor-sync', handler)).toBe(
+        HISTORY_THROTTLE_TTL_MS,
+      );
+    });
   });
 
   describe('settings', () => {
