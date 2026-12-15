@@ -22,6 +22,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { UserDocument } from '../users/schemas/user.schema';
 import { PendingSlotResponseDto } from './dto/pending-slot-response.dto';
 import { SyncHistoryDto } from './dto/sync-history.dto';
+import { SyncHistoryEstimateDto } from './dto/sync-history-estimate.dto';
 import { SyncHistoryStatusDto } from './dto/sync-history-status.dto';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
@@ -75,22 +76,33 @@ export class WindoorSyncController {
 
   @Post('windoor/history')
   @UseGuards(ThrottlerGuard)
-  // A full scan walks the whole logbook: twice a day per user is plenty
-  @Throttle({ 'windoor-sync': { limit: 2, ttl: HISTORY_THROTTLE_TTL_MS } })
+  // Each scan reads about six months: a few a day per user is plenty
+  @Throttle({ 'windoor-sync': { limit: 6, ttl: HISTORY_THROTTLE_TTL_MS } })
   @HttpCode(202)
   @ApiOperation({
     summary:
-      'Scan the whole history in the background; read the progress with GET',
+      'Scan the next period of the history (about six months) in the background; read the progress with GET',
   })
   @ApiResponse({ status: 202, type: SyncHistoryStatusDto })
   @ApiResponse({ status: 409, description: 'A scan is already running' })
   @ApiResponse({
     status: 429,
-    description: 'At most two history scans per user every 24 hours',
+    description: 'At most six history scans per user every 24 hours',
   })
   startHistory(@Body() dto: SyncHistoryDto, @Req() req: Request) {
     const user = req.user as UserDocument;
-    return this.service.startHistory(user._id.toString(), dto.from);
+    return this.service.startHistory(user._id.toString(), dto.from, dto.to);
+  }
+
+  @Get('windoor/history/estimate')
+  @ApiOperation({
+    summary:
+      'What the next history scan would read and roughly how long it takes',
+  })
+  @ApiResponse({ status: 200, type: SyncHistoryEstimateDto })
+  estimateHistory(@Req() req: Request) {
+    const user = req.user as UserDocument;
+    return this.service.estimateHistory(user._id.toString());
   }
 
   @Delete('windoor/history')

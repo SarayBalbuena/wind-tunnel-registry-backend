@@ -13,6 +13,7 @@ import { EntriesService } from '../entries/entries.service';
 import { FlightType } from '../entries/schemas/entry.schema';
 import { UserDocument } from '../users/schemas/user.schema';
 import { UsersService } from '../users/users.service';
+import { SyncHistoryEstimateDto } from './dto/sync-history-estimate.dto';
 import { SyncHistoryStatusDto } from './dto/sync-history-status.dto';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
@@ -45,12 +46,19 @@ export const HISTORY_START = '2023-09-23';
 /** A full scan is slow on purpose: one day at a time, with a pause. */
 const HISTORY_CONCURRENCY = 1;
 const HISTORY_PAUSE_MS = 1500;
-const HISTORY_ABORT_AFTER_FAILURES = 5;
+const HISTORY_ABORT_AFTER_FAILURES = 3;
+/** One scan reads about six months, so a mistake or a block costs little. */
+export const HISTORY_PERIOD_DAYS = 186;
+/** Rough time of one request, to tell the user how long a scan takes. */
+const ESTIMATED_REQUEST_MS = 1000;
 const DEFAULT_LOOKBACK_DAYS = 14;
 const CONCURRENCY = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const toIsoDate = (date: Date) => date.toISOString().slice(0, 10);
+
+const addDays = (date: string, days: number): string =>
+  toIsoDate(new Date(new Date(`${date}T00:00:00Z`).getTime() + days * DAY_MS));
 
 const daysBetween = (from: string, to: string): string[] => {
   const days: string[] = [];
@@ -675,13 +683,70 @@ export class WindoorSyncService {
   }
 
   /**
-   * Scans the whole logbook period in the background, 31 days at a time, and
-   * returns at once; progress is read with `getHistory`. Safe to run again:
-   * slots seen before are skipped and the logbook is never duplicated.
+   * What the next history scan would read. Without `from` it continues where
+   * the last one stopped, for about six months; with `from` it is an explicit
+   * range up to `to` (today by default) that does not move the progress.
+   */
+  private planHistory(
+    user: UserDocument,
+    userId: string,
+    from?: string,
+    to?: string,
+  ) {
+    const today = toIsoDate(new Date());
+    const scannedUntil = user.windoorHistoryScannedUntil;
+    const explicit = Boolean(from);
+    const start = from
+      ? from.slice(0, 10)
+      : scannedUntil
+        ? addDays(scannedUntil, 1)
+        : HISTORY_START;
+    const periodEnd = explicit
+      ? today
+      : addDays(start, HISTORY_PERIOD_DAYS - 1);
+    const requested = to?.slice(0, 10) ?? periodEnd;
+    const end = requested < today ? requested : today;
+    const calendar = start <= end ? daysBetween(start, end) : [];
+    const days = this.readableDays(calendar, [toTarget(user, userId)]);
+    return { start, end, calendar, days, scannedUntil, explicit };
+  }
+
+  /** What the next scan would read and roughly how long it takes. */
+  async estimateHistory(userId: string): Promise<SyncHistoryEstimateDto> {
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+
+    const plan = this.planHistory(user, userId);
+    return {
+      from: plan.start,
+      to: plan.end,
+      days: plan.days.length,
+      estimatedMinutes: plan.days.length
+        ? Math.max(
+            1,
+            Math.ceil(
+              (plan.days.length *
+                (this.historyPauseMs + ESTIMATED_REQUEST_MS)) /
+                60_000,
+            ),
+          )
+        : 0,
+      scannedUntil: plan.scannedUntil,
+      complete: plan.calendar.length === 0,
+    };
+  }
+
+  /**
+   * Scans the logbook in the background, 31 days at a time, and returns at
+   * once; progress is read with `getHistory`. Without `from` it reads the next
+   * period of about six months and remembers how far it got, so a stop or a
+   * block loses nothing. Safe to run again: slots seen before are skipped and
+   * the logbook is never duplicated.
    */
   async startHistory(
     userId: string,
-    from: string = HISTORY_START,
+    from?: string,
+    to?: string,
   ): Promise<SyncHistoryStatusDto> {
     if (!this.client.isConfigured()) {
       throw new BadRequestException('Windoor sync is not configured');
@@ -695,22 +760,25 @@ export class WindoorSyncService {
       throw new ConflictException('A history scan is already running');
     }
 
-    const start = from.slice(0, 10);
-    const to = toIsoDate(new Date());
-    const days = daysBetween(start, to);
-    if (days.length === 0)
-      throw new BadRequestException('"from" is in the future');
+    const plan = this.planHistory(user, userId, from, to);
+    if (plan.calendar.length === 0) {
+      throw new BadRequestException(
+        plan.explicit
+          ? '"from" is in the future'
+          : 'The history is already fully scanned',
+      );
+    }
 
     const ranges: { from: string; to: string }[] = [];
-    for (let i = 0; i < days.length; i += MAX_SYNC_DAYS) {
-      const chunk = days.slice(i, i + MAX_SYNC_DAYS);
+    for (let i = 0; i < plan.calendar.length; i += MAX_SYNC_DAYS) {
+      const chunk = plan.calendar.slice(i, i + MAX_SYNC_DAYS);
       ranges.push({ from: chunk[0], to: chunk[chunk.length - 1] });
     }
 
     const status: SyncHistoryStatusDto = {
       running: true,
-      from: start,
-      to,
+      from: plan.start,
+      to: plan.end,
       chunks: ranges.length,
       done: 0,
       imported: 0,
@@ -720,7 +788,13 @@ export class WindoorSyncService {
       failedDays: 0,
     };
     this.histories.set(userId, status);
-    void this.runHistory(userId, ranges, status, toTarget(user, userId));
+    void this.runHistory(
+      userId,
+      ranges,
+      status,
+      toTarget(user, userId),
+      !plan.explicit,
+    );
     return { ...status };
   }
 
@@ -729,8 +803,11 @@ export class WindoorSyncService {
     ranges: { from: string; to: string }[],
     status: SyncHistoryStatusDto,
     target: SyncTarget,
+    trackProgress: boolean,
   ): Promise<void> {
     const shouldStop = () => this.cancelRequests.has(userId);
+    // Progress only moves over ranges read completely, one after the other
+    let contiguous = trackProgress;
     try {
       for (const range of ranges) {
         if (shouldStop()) {
@@ -750,6 +827,14 @@ export class WindoorSyncService {
           status.alreadyLogged += result.alreadyLogged;
           status.skipped += result.skipped;
           status.failedDays += result.failedDays.length;
+          if (contiguous && result.failedDays.length === 0 && !shouldStop()) {
+            await this.usersService.setWindoorHistoryScannedUntil(
+              userId,
+              range.to,
+            );
+          } else {
+            contiguous = false;
+          }
         } catch (error) {
           if (error instanceof TunnelUnreachableError) {
             this.logger.warn(

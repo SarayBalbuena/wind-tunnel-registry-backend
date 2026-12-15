@@ -40,6 +40,7 @@ describe('WindoorSyncService', () => {
     findWithWindoorNames: vi.fn(),
     findOtherDisplayNames: vi.fn(),
     updateWindoorSettings: vi.fn(),
+    setWindoorHistoryScannedUntil: vi.fn(),
   };
 
   /** Trusts first names, so the fixture's "Alex" flights are imported. */
@@ -340,15 +341,16 @@ describe('WindoorSyncService', () => {
         ).rejects.toThrow(/after/);
       });
 
-      it('scans the whole history in about a hundred and seventy requests', async () => {
+      it('scans the first period of the history on Thursdays only', async () => {
         await service.startHistory(userId);
         await settle(userId);
 
         const days = client.fetchDay.mock.calls.map(([day]) => day as string);
         expect(days.every((day) => new Date(day).getUTCDay() === 4)).toBe(true);
         expect(days[0]).toBe('2023-09-28');
-        expect(days.length).toBeGreaterThan(150);
-        expect(days.length).toBeLessThan(200);
+        // About six months of Thursdays, not the whole logbook
+        expect(days.length).toBeGreaterThan(20);
+        expect(days.length).toBeLessThan(35);
       });
     });
 
@@ -367,7 +369,7 @@ describe('WindoorSyncService', () => {
         ).toEqual(['2026-10-27', '2026-10-31']);
       });
 
-      it('scans the whole history on their days', async () => {
+      it('scans the first period on their days', async () => {
         client.syncWeekdays.mockReturnValue([4]);
         users.findById.mockResolvedValue({ ...trusting, windoorWeekdays: [0] });
 
@@ -376,7 +378,8 @@ describe('WindoorSyncService', () => {
 
         const days = client.fetchDay.mock.calls.map(([day]) => day as string);
         expect(days.every((day) => new Date(day).getUTCDay() === 0)).toBe(true);
-        expect(days.length).toBeGreaterThan(150);
+        expect(days.length).toBeGreaterThan(20);
+        expect(days.length).toBeLessThan(35);
       });
 
       it('ignores invalid saved days and falls back to the default', async () => {
@@ -448,10 +451,10 @@ describe('WindoorSyncService', () => {
   });
 
   describe('history', () => {
-    it('scans in ranges of 31 days from the start of the logbook to today', async () => {
+    it('scans in ranges of 31 days from the given day to today', async () => {
       slotModel.updateOne.mockResolvedValue({ upsertedId: null });
 
-      const started = await service.startHistory(userId);
+      const started = await service.startHistory(userId, '2023-09-23');
       await settle(userId);
 
       const days =
@@ -605,8 +608,8 @@ describe('WindoorSyncService', () => {
       await service.startHistory(userId);
       await settle(userId);
 
-      // 5 failed days in a row, out of more than a thousand
-      expect(client.fetchDay).toHaveBeenCalledTimes(5);
+      // 3 failed days in a row, out of the whole period
+      expect(client.fetchDay).toHaveBeenCalledTimes(3);
       expect(service.getHistory(userId)).toMatchObject({
         running: false,
         stopped: 'UNREACHABLE',
@@ -643,6 +646,175 @@ describe('WindoorSyncService', () => {
         running: false,
         chunks: 0,
       });
+    });
+  });
+
+  describe('history in periods', () => {
+    const fetchedDays = () =>
+      client.fetchDay.mock.calls.map(([day]) => day as string);
+
+    it('reads about six months at a time, from the start of the logbook', async () => {
+      const started = await service.startHistory(userId);
+      await settle(userId);
+
+      expect(started).toMatchObject({ from: '2023-09-23', to: '2024-03-26' });
+      expect(
+        Math.max(...fetchedDays().map((day) => Date.parse(day))),
+      ).toBeLessThanOrEqual(Date.parse('2024-03-26'));
+    });
+
+    it('remembers how far it got after each complete range', async () => {
+      await service.startHistory(userId);
+      await settle(userId);
+
+      const saved = users.setWindoorHistoryScannedUntil.mock.calls.map(
+        ([, date]) => date as string,
+      );
+      // 186 days in ranges of 31 days
+      expect(saved).toHaveLength(6);
+      expect(saved[0]).toBe('2023-10-23');
+      expect(saved[saved.length - 1]).toBe('2024-03-26');
+      expect(users.setWindoorHistoryScannedUntil).toHaveBeenCalledWith(
+        userId,
+        '2024-03-26',
+      );
+    });
+
+    it('continues the day after where it stopped', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryScannedUntil: '2024-03-26',
+      });
+
+      const started = await service.startHistory(userId);
+      await settle(userId);
+
+      expect(started).toMatchObject({ from: '2024-03-27', to: '2024-09-28' });
+    });
+
+    it('stops at today instead of reading the future', async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryScannedUntil: '2026-12-01',
+      });
+
+      const started = await service.startHistory(userId);
+      await settle(userId);
+
+      expect(started.to).toBe(today);
+    });
+
+    it('does not move the progress past a range with unreadable days', async () => {
+      client.fetchDay.mockImplementation((day: string) =>
+        day === '2023-10-05'
+          ? Promise.reject(new Error('timeout'))
+          : Promise.resolve(EMPTY_PAGE),
+      );
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      // The first range has a gap; later ones must not hide it
+      expect(users.setWindoorHistoryScannedUntil).not.toHaveBeenCalled();
+    });
+
+    it('does not count a range that was cut short', async () => {
+      let reads = 0;
+      client.fetchDay.mockImplementation(() => {
+        reads += 1;
+        if (reads === 2) service.cancelHistory(userId);
+        return Promise.resolve(EMPTY_PAGE);
+      });
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      expect(users.setWindoorHistoryScannedUntil).not.toHaveBeenCalled();
+    });
+
+    it('does not touch the progress when an explicit range is scanned', async () => {
+      await service.startHistory(userId, '2026-11-01', '2026-11-30');
+      await settle(userId);
+
+      expect(users.setWindoorHistoryScannedUntil).not.toHaveBeenCalled();
+    });
+
+    it('scans an explicit range up to the given day', async () => {
+      const started = await service.startHistory(
+        userId,
+        '2026-11-01',
+        '2026-11-30',
+      );
+      await settle(userId);
+
+      expect(started).toMatchObject({ from: '2026-11-01', to: '2026-11-30' });
+      expect(
+        Math.max(...fetchedDays().map((day) => Date.parse(day))),
+      ).toBeLessThanOrEqual(Date.parse('2026-11-30'));
+    });
+
+    it('refuses to start when everything is already scanned', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryScannedUntil: new Date().toISOString().slice(0, 10),
+      });
+
+      await expect(service.startHistory(userId)).rejects.toThrow(
+        /fully scanned/,
+      );
+    });
+  });
+
+  describe('estimateHistory', () => {
+    it('tells what the next period reads and how long it takes', async () => {
+      client.syncWeekdays.mockReturnValue([4]);
+
+      const estimate = await service.estimateHistory(userId);
+
+      expect(estimate).toMatchObject({
+        from: '2023-09-23',
+        to: '2024-03-26',
+        complete: false,
+      });
+      // Thursdays only: about 27 days, at 1.9 s each
+      expect(estimate.days).toBeGreaterThan(20);
+      expect(estimate.days).toBeLessThan(35);
+      expect(estimate.estimatedMinutes).toBe(1);
+      expect(estimate.scannedUntil).toBeUndefined();
+    });
+
+    it('starts from the saved progress', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryScannedUntil: '2024-03-26',
+      });
+
+      await expect(service.estimateHistory(userId)).resolves.toMatchObject({
+        from: '2024-03-27',
+        scannedUntil: '2024-03-26',
+      });
+    });
+
+    it('says it is complete when there is nothing left', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryScannedUntil: new Date().toISOString().slice(0, 10),
+      });
+
+      await expect(service.estimateHistory(userId)).resolves.toMatchObject({
+        complete: true,
+        days: 0,
+        estimatedMinutes: 0,
+      });
+    });
+
+    it('fails for an unknown user', async () => {
+      users.findById.mockResolvedValue(null);
+
+      await expect(service.estimateHistory(userId)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 

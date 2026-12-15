@@ -16,6 +16,7 @@ describe('WindoorSyncController', () => {
     updateSettings: vi.fn(),
     sync: vi.fn(),
     startHistory: vi.fn(),
+    estimateHistory: vi.fn(),
     getHistory: vi.fn(),
     cancelHistory: vi.fn(),
     findPending: vi.fn(),
@@ -39,11 +40,11 @@ describe('WindoorSyncController', () => {
   });
 
   describe('history throttle', () => {
-    it('allows a full scan only twice a day per user', () => {
+    it('allows a few scans a day per user', () => {
       const handler = (controller as unknown as Record<string, object>)
         .startHistory;
       expect(Reflect.getMetadata('THROTTLER:LIMITwindoor-sync', handler)).toBe(
-        2,
+        6,
       );
       expect(Reflect.getMetadata('THROTTLER:TTLwindoor-sync', handler)).toBe(
         HISTORY_THROTTLE_TTL_MS,
@@ -72,10 +73,24 @@ describe('WindoorSyncController', () => {
     it('should start the scan for the authenticated user from the given day', () => {
       mockService.startHistory.mockReturnValue('started');
 
-      expect(controller.startHistory({ from: '2024-01-01' }, mockRequest)).toBe(
-        'started',
+      expect(
+        controller.startHistory(
+          { from: '2024-01-01', to: '2024-03-31' },
+          mockRequest,
+        ),
+      ).toBe('started');
+      expect(mockService.startHistory).toHaveBeenCalledWith(
+        'id',
+        '2024-01-01',
+        '2024-03-31',
       );
-      expect(mockService.startHistory).toHaveBeenCalledWith('id', '2024-01-01');
+    });
+
+    it('should estimate the next scan for the authenticated user', () => {
+      mockService.estimateHistory.mockReturnValue('estimate');
+
+      expect(controller.estimateHistory(mockRequest)).toBe('estimate');
+      expect(mockService.estimateHistory).toHaveBeenCalledWith('id');
     });
 
     it('should stop the scan of the authenticated user only', () => {
