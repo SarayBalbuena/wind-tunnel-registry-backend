@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ScheduleNameDto {
   @ApiProperty({ example: 'Alex Rivera' })
@@ -29,6 +29,13 @@ export class SyncSettingsResponseDto {
     description: 'Whether the server can read the tunnel schedule right now',
   })
   available: boolean;
+
+  @ApiPropertyOptional({
+    example: '2026-12-15T18:30:00.000Z',
+    description:
+      'Set while the tunnel is refusing requests: nothing is asked of it before this moment, so syncing will fail until then',
+  })
+  blockedUntil?: string;
 
   @ApiProperty({
     type: [Number],
