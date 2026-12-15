@@ -32,6 +32,13 @@ export class SyncHistoryEstimateDto {
   })
   scannedUntil?: string;
 
+  @ApiPropertyOptional({
+    example: '2026-12-15T18:30:00.000Z',
+    description:
+      'Set while a pause between scans is running: the next scan can start at this moment',
+  })
+  nextScanAt?: string;
+
   @ApiProperty({ description: 'There is nothing left to scan' })
   complete: boolean;
 }

@@ -77,7 +77,7 @@ export class WindoorSyncController {
   @Post('windoor/history')
   @UseGuards(ThrottlerGuard)
   // Each scan reads about six months: a few a day per user is plenty
-  @Throttle({ 'windoor-sync': { limit: 6, ttl: HISTORY_THROTTLE_TTL_MS } })
+  @Throttle({ 'windoor-sync': { limit: 4, ttl: HISTORY_THROTTLE_TTL_MS } })
   @HttpCode(202)
   @ApiOperation({
     summary:
@@ -87,7 +87,8 @@ export class WindoorSyncController {
   @ApiResponse({ status: 409, description: 'A scan is already running' })
   @ApiResponse({
     status: 429,
-    description: 'At most six history scans per user every 24 hours',
+    description:
+      'At most four history scans per user every 24 hours, and 15 minutes between them',
   })
   startHistory(@Body() dto: SyncHistoryDto, @Req() req: Request) {
     const user = req.user as UserDocument;

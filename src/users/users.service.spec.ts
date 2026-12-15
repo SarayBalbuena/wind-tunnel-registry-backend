@@ -93,6 +93,20 @@ describe('UsersService', () => {
     });
   });
 
+  describe('setWindoorHistoryStartedAt', () => {
+    it('saves when the scan started', async () => {
+      userModel.updateOne.mockReturnValue(exec({}));
+      const at = new Date('2026-12-15T10:00:00Z');
+
+      await service.setWindoorHistoryStartedAt('user-id', at);
+
+      expect(userModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'user-id' },
+        { $set: { windoorHistoryStartedAt: at } },
+      );
+    });
+  });
+
   describe('setWindoorHistoryScannedUntil', () => {
     it('only moves the progress forward', async () => {
       userModel.updateOne.mockReturnValue(exec({}));
