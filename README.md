@@ -73,6 +73,7 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # who did not choose their own days (PUT /sync/settings { weekdays }), and
    # The sync identifies itself with a User-Agent, pauses 1.5 s between days of a full scan,
    # keeps past days in memory, and stops for an hour after the tunnel answers 403 or 429.
+   # WINDOOR_MIN_INTERVAL_MS=1000: minimum gap between any two requests to the tunnel, for all users.
    # WINDOOR_AUTO_SYNC=true to also run the daily 07:00 sync.
    ```
 
