@@ -67,6 +67,7 @@ describe('WindoorClient', () => {
       clientWith({
         WINDOOR_BASE_URL: 'https://tunnel.example',
         WINDOOR_TOKEN: 'secret-token',
+        WINDOOR_MIN_INTERVAL_MS: '0',
       });
     const page = (body: string) => ({
       ok: true,
@@ -127,6 +128,70 @@ describe('WindoorClient', () => {
       await client.fetchDay('2020-01-02');
       await expect(client.fetchDay('2020-01-02')).resolves.toBe('<p>day</p>');
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares one request between callers asking for the same day', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(page('<p>day</p>'));
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+
+      const [a, b] = await Promise.all([
+        client.fetchDay('2020-01-02'),
+        client.fetchDay('2020-01-02'),
+      ]);
+
+      expect(a).toBe(b);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('spaces requests out, one at a time, for all callers', async () => {
+      vi.useFakeTimers();
+      try {
+        const starts: number[] = [];
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockImplementation(() => {
+            starts.push(Date.now());
+            return Promise.resolve(page('x'));
+          }),
+        );
+        const client = clientWith({
+          WINDOOR_BASE_URL: 'https://tunnel.example',
+          WINDOOR_TOKEN: 'secret-token',
+          WINDOOR_MIN_INTERVAL_MS: '1000',
+        });
+
+        const all = Promise.all([
+          client.fetchDay('2020-01-02'),
+          client.fetchDay('2020-01-03'),
+          client.fetchDay('2020-01-04'),
+        ]);
+        await vi.advanceTimersByTimeAsync(3000);
+        await all;
+
+        expect(starts).toHaveLength(3);
+        expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(1000);
+        expect(starts[2] - starts[1]).toBeGreaterThanOrEqual(1000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops queued requests once the tunnel refuses one', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue({ ok: false, status: 403, headers: new Headers() });
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+
+      const results = await Promise.allSettled([
+        client.fetchDay('2020-01-02'),
+        client.fetchDay('2020-01-03'),
+        client.fetchDay('2020-01-04'),
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(results.every((r) => r.status === 'rejected')).toBe(true);
     });
 
     it('always re-reads today, which can still change', async () => {
