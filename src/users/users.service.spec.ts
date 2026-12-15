@@ -8,6 +8,7 @@ describe('UsersService', () => {
   const userModel = {
     find: vi.fn(),
     findByIdAndUpdate: vi.fn(),
+    updateOne: vi.fn(),
   };
   const exec = <T>(value: T) => ({ exec: () => Promise.resolve(value) });
   const collection = {
@@ -89,6 +90,19 @@ describe('UsersService', () => {
 
       expect(userModel.find).toHaveBeenCalledWith({ _id: { $ne: 'user-1' } });
       expect(names).toEqual(['Sam Torres']);
+    });
+  });
+
+  describe('setWindoorHistoryScannedUntil', () => {
+    it('only moves the progress forward', async () => {
+      userModel.updateOne.mockReturnValue(exec({}));
+
+      await service.setWindoorHistoryScannedUntil('user-id', '2024-03-26');
+
+      expect(userModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'user-id' },
+        { $max: { windoorHistoryScannedUntil: '2024-03-26' } },
+      );
     });
   });
 

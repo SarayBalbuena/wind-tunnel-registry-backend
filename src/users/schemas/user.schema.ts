@@ -43,6 +43,10 @@ export class User {
   /** Import first-name-only matches of verified names without asking. */
   @Prop({ type: Boolean, default: false })
   windoorTrustFirstName?: boolean;
+
+  /** Last day (YYYY-MM-DD) up to which the history scan has read the tunnel without gaps. */
+  @Prop({ type: String })
+  windoorHistoryScannedUntil?: string;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

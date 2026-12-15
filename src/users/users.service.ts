@@ -85,6 +85,19 @@ export class UsersService implements OnModuleInit {
     return others.map((other) => other.displayName).filter(Boolean);
   }
 
+  /** Moves the history scan progress forward; it never goes back. */
+  async setWindoorHistoryScannedUntil(
+    userId: string,
+    date: string,
+  ): Promise<void> {
+    await this.userModel
+      .updateOne(
+        { _id: userId },
+        { $max: { windoorHistoryScannedUntil: date } },
+      )
+      .exec();
+  }
+
   /** Saves the profile and sync choices. An empty string clears a profile name. */
   async updateWindoorSettings(
     userId: string,
