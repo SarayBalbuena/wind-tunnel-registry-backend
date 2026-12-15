@@ -143,15 +143,19 @@ export class WindoorSyncService {
 
   async getSettings(userId: string): Promise<SyncSettingsResponseDto> {
     const user = await this.usersService.findById(userId);
-    return this.buildSettings(user);
+    return this.buildSettings(user, await this.client.blockedUntil());
   }
 
-  private buildSettings(user: UserDocument | null): SyncSettingsResponseDto {
+  private buildSettings(
+    user: UserDocument | null,
+    blockedUntil: Date | null = null,
+  ): SyncSettingsResponseDto {
     const displayName = user?.displayName ?? '';
     const account = accountParts(displayName);
     const source = nameSourceOf(user ?? { displayName });
     return {
       available: this.client.isConfigured(),
+      blockedUntil: blockedUntil?.toISOString(),
       weekdays:
         sanitizeWeekdays(user?.windoorWeekdays) ?? this.client.syncWeekdays(),
       autoSync: this.client.isAutoSyncEnabled(),
@@ -272,7 +276,7 @@ export class WindoorSyncService {
         windoorTrustFirstName: dto.trustFirstName,
       }),
     });
-    return this.buildSettings(updated);
+    return this.buildSettings(updated, await this.client.blockedUntil());
   }
 
   /** Runs for every user that picked names, once a day. */

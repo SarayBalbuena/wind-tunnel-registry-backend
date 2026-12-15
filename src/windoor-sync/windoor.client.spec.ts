@@ -1,11 +1,28 @@
 import { ConfigService } from '@nestjs/config';
 import { vi } from 'vitest';
 import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import { WindoorBlockStore } from './windoor-block.store';
 
-const clientWith = (env: Record<string, string | undefined>) =>
-  new WindoorClient({
-    get: (key: string) => env[key],
-  } as unknown as ConfigService);
+/** A block store that lives in memory, shared by the clients that get it. */
+const memoryStore = () => {
+  let until: Date | null = null;
+  return {
+    get: vi.fn(() => Promise.resolve(until)),
+    set: vi.fn((value: Date) => {
+      until = value;
+      return Promise.resolve();
+    }),
+  };
+};
+
+const clientWith = (
+  env: Record<string, string | undefined>,
+  store = memoryStore(),
+) =>
+  new WindoorClient(
+    { get: (key: string) => env[key] } as unknown as ConfigService,
+    store as unknown as WindoorBlockStore,
+  );
 
 describe('WindoorClient', () => {
   describe('syncWeekdays', () => {
@@ -104,6 +121,37 @@ describe('WindoorClient', () => {
       );
       // The second call never reached the tunnel
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares the block with other instances through the store', async () => {
+      const store = memoryStore();
+      const env = {
+        WINDOOR_BASE_URL: 'https://tunnel.example',
+        WINDOOR_TOKEN: 'secret-token',
+        WINDOOR_MIN_INTERVAL_MS: '0',
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          ok: false,
+          status: 403,
+          headers: new Headers(),
+        }),
+      );
+      await expect(
+        clientWith(env, store).fetchDay('2020-01-02'),
+      ).rejects.toBeInstanceOf(TunnelBlockedError);
+      expect(store.set).toHaveBeenCalledTimes(1);
+
+      // Another instance (or a restart) has no memory of it, only the store
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const other = clientWith(env, store);
+      await expect(other.fetchDay('2020-01-03')).rejects.toBeInstanceOf(
+        TunnelBlockedError,
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      await expect(other.blockedUntil()).resolves.toBeInstanceOf(Date);
     });
 
     it('does not treat other errors as a block', async () => {

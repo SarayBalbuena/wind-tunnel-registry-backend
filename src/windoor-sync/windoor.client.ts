@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { WindoorBlockStore } from './windoor-block.store';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const USER_AGENT = 'wind-tunnel-logbook/1.0 (personal logbook sync)';
@@ -22,14 +23,25 @@ export class TunnelBlockedError extends Error {
 /** Fetches the tunnel's daily page. The token never appears in errors or logs. */
 @Injectable()
 export class WindoorClient {
-  private blockedUntil = 0;
+  /** Block seen by this process; the store carries it to the others. */
+  private localBlockUntil = 0;
   /** Requests being made right now, so two users share one answer. */
   private readonly inFlight = new Map<string, Promise<string>>();
   /** Every request to the tunnel goes through this chain, one at a time. */
   private queue: Promise<unknown> = Promise.resolve();
   private lastRequestAt = 0;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly blockStore: WindoorBlockStore,
+  ) {}
+
+  /** When the tunnel can be asked again, or null when nothing is blocking us. */
+  async blockedUntil(): Promise<Date | null> {
+    const shared = await this.blockStore.get();
+    const until = Math.max(this.localBlockUntil, shared?.getTime() ?? 0);
+    return until > Date.now() ? new Date(until) : null;
+  }
 
   isConfigured(): boolean {
     return Boolean(this.config.get<string>('WINDOOR_TOKEN'));
@@ -68,9 +80,7 @@ export class WindoorClient {
     const token = this.config.get<string>('WINDOOR_TOKEN');
     if (!base || !token) throw new Error('Windoor sync is not configured');
 
-    if (Date.now() < this.blockedUntil) {
-      throw new TunnelBlockedError(429);
-    }
+    if (await this.blockedUntil()) throw new TunnelBlockedError(429);
 
     const pending = this.inFlight.get(date);
     if (pending) return pending;
@@ -88,7 +98,7 @@ export class WindoorClient {
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {
       // A block that arrived while this waited in line cancels it
-      if (Date.now() < this.blockedUntil) throw new TunnelBlockedError(429);
+      if (Date.now() < this.localBlockUntil) throw new TunnelBlockedError(429);
       const wait = this.lastRequestAt + this.minIntervalMs() - Date.now();
       if (wait > 0) await sleep(wait);
       this.lastRequestAt = Date.now();
@@ -114,7 +124,8 @@ export class WindoorClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (response.status === 403 || response.status === 429) {
-      this.blockedUntil = Date.now() + this.cooldownFrom(response);
+      this.localBlockUntil = Date.now() + this.cooldownFrom(response);
+      await this.blockStore.set(new Date(this.localBlockUntil));
       throw new TunnelBlockedError(response.status);
     }
     if (!response.ok) {
