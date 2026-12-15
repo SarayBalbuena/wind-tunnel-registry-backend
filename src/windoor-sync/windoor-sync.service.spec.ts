@@ -9,7 +9,7 @@ import {
   sanitizeWeekdays,
   WindoorSyncService,
 } from './windoor-sync.service';
-import { WindoorClient } from './windoor.client';
+import { TunnelBlockedError, WindoorClient } from './windoor.client';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
 
@@ -600,6 +600,19 @@ describe('WindoorSyncService', () => {
 
       // 5 failed days in a row, out of more than a thousand
       expect(client.fetchDay).toHaveBeenCalledTimes(5);
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        stopped: 'UNREACHABLE',
+      });
+    });
+
+    it('stops on the first refusal (403/429) instead of insisting', async () => {
+      client.fetchDay.mockRejectedValue(new TunnelBlockedError(429));
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      expect(client.fetchDay).toHaveBeenCalledTimes(1);
       expect(service.getHistory(userId)).toMatchObject({
         running: false,
         stopped: 'UNREACHABLE',
