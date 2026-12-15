@@ -25,6 +25,7 @@ import {
   SyncedSlotDocument,
 } from './schemas/synced-slot.schema';
 import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import { WindoorDayCache } from './windoor-day.cache';
 import {
   accountParts,
   nameSourceOf,
@@ -137,6 +138,7 @@ export class WindoorSyncService {
     private readonly entriesService: EntriesService,
     private readonly usersService: UsersService,
     private readonly client: WindoorClient,
+    private readonly dayCache: WindoorDayCache,
   ) {}
 
   async getSettings(userId: string): Promise<SyncSettingsResponseDto> {
@@ -371,7 +373,7 @@ export class WindoorSyncService {
       if (options.shouldStop?.()) break;
       const batch = days.slice(i, i + step);
       const pages = await Promise.allSettled(
-        batch.map((day) => this.client.fetchDay(day)),
+        batch.map((day) => this.readDay(day)),
       );
 
       // A refusal (403/429) ends the run at once: insisting only extends a ban
@@ -412,7 +414,7 @@ export class WindoorSyncService {
           continue;
         }
 
-        const slots = parseDailyPage(page.value);
+        const slots = page.value;
         for (const target of dayTargets) {
           (results.get(target.userId) as SyncResultDto).daysScanned++;
         }
@@ -447,6 +449,16 @@ export class WindoorSyncService {
     }
 
     return results;
+  }
+
+  /** The slots of a day: from the shared cache, or else from the tunnel. */
+  private async readDay(day: string): Promise<ParsedSlot[]> {
+    const cached = await this.dayCache.get(day);
+    if (cached) return cached;
+
+    const slots = parseDailyPage(await this.client.fetchDay(day));
+    await this.dayCache.set(day, slots);
+    return slots;
   }
 
   private weekdaysOf(target: SyncTarget): number[] {

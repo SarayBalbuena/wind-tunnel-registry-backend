@@ -74,6 +74,8 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # The sync identifies itself with a User-Agent, pauses 1.5 s between days of a full scan,
    # keeps past days in memory, and stops for an hour after the tunnel answers 403 or 429.
    # WINDOOR_MIN_INTERVAL_MS=1000: minimum gap between any two requests to the tunnel, for all users.
+   # Each day read from the tunnel is stored in MongoDB (collection windoordays) and shared by
+   # all users: finished days are never read again, today's at most every 15 minutes.
    # WINDOOR_AUTO_SYNC=true to also run the daily 07:00 sync.
    ```
 

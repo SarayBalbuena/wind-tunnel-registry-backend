@@ -6,8 +6,6 @@ const USER_AGENT = 'wind-tunnel-logbook/1.0 (personal logbook sync)';
 /** After a 403 or 429 nothing is asked of the tunnel for this long. */
 const DEFAULT_BLOCK_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_BLOCK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-/** Past days do not change, so their pages are kept to avoid asking twice. */
-const MAX_CACHED_DAYS = 200;
 /** Minimum gap between two requests to the tunnel, whoever asks for them. */
 const DEFAULT_MIN_INTERVAL_MS = 1000;
 
@@ -25,7 +23,6 @@ export class TunnelBlockedError extends Error {
 @Injectable()
 export class WindoorClient {
   private blockedUntil = 0;
-  private readonly pastDays = new Map<string, string>();
   /** Requests being made right now, so two users share one answer. */
   private readonly inFlight = new Map<string, Promise<string>>();
   /** Every request to the tunnel goes through this chain, one at a time. */
@@ -74,14 +71,11 @@ export class WindoorClient {
     if (Date.now() < this.blockedUntil) {
       throw new TunnelBlockedError(429);
     }
-    const isPast = date < new Date().toISOString().slice(0, 10);
-    const cached = isPast ? this.pastDays.get(date) : undefined;
-    if (cached !== undefined) return cached;
 
     const pending = this.inFlight.get(date);
     if (pending) return pending;
 
-    const request = this.enqueue(() => this.request(date, base, token, isPast));
+    const request = this.enqueue(() => this.request(date, base, token));
     this.inFlight.set(date, request);
     try {
       return await request;
@@ -108,7 +102,6 @@ export class WindoorClient {
     date: string,
     base: string,
     token: string,
-    isPast: boolean,
   ): Promise<string> {
     const url = new URL('/index.php', base);
     url.searchParams.set('ctrl', 'page');
@@ -127,9 +120,7 @@ export class WindoorClient {
     if (!response.ok) {
       throw new Error(`Windoor responded ${response.status} for ${date}`);
     }
-    const page = await response.text();
-    if (isPast) this.remember(date, page);
-    return page;
+    return response.text();
   }
 
   /** Honours `Retry-After` (seconds) when it is sent, within sane limits. */
@@ -138,13 +129,5 @@ export class WindoorClient {
     return Number.isFinite(seconds) && seconds > 0
       ? Math.min(seconds * 1000, MAX_BLOCK_COOLDOWN_MS)
       : DEFAULT_BLOCK_COOLDOWN_MS;
-  }
-
-  private remember(date: string, page: string): void {
-    if (this.pastDays.size >= MAX_CACHED_DAYS) {
-      const oldest = this.pastDays.keys().next().value as string;
-      this.pastDays.delete(oldest);
-    }
-    this.pastDays.set(date, page);
   }
 }

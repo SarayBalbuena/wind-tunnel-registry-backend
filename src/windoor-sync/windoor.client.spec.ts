@@ -120,16 +120,6 @@ describe('WindoorClient', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it('reads a past day only once', async () => {
-      const fetchMock = vi.fn().mockResolvedValue(page('<p>day</p>'));
-      vi.stubGlobal('fetch', fetchMock);
-      const client = configured();
-
-      await client.fetchDay('2020-01-02');
-      await expect(client.fetchDay('2020-01-02')).resolves.toBe('<p>day</p>');
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-
     it('shares one request between callers asking for the same day', async () => {
       const fetchMock = vi.fn().mockResolvedValue(page('<p>day</p>'));
       vi.stubGlobal('fetch', fetchMock);
@@ -192,17 +182,6 @@ describe('WindoorClient', () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(results.every((r) => r.status === 'rejected')).toBe(true);
-    });
-
-    it('always re-reads today, which can still change', async () => {
-      const fetchMock = vi.fn().mockResolvedValue(page('x'));
-      vi.stubGlobal('fetch', fetchMock);
-      const client = configured();
-      const today = new Date().toISOString().slice(0, 10);
-
-      await client.fetchDay(today);
-      await client.fetchDay(today);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });
