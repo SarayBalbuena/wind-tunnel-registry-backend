@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -25,7 +27,11 @@ import {
   SyncedSlot,
   SyncedSlotDocument,
 } from './schemas/synced-slot.schema';
-import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import {
+  TunnelBlockedError,
+  TunnelBudgetError,
+  WindoorClient,
+} from './windoor.client';
 import { WindoorDayCache } from './windoor-day.cache';
 import {
   accountParts,
@@ -49,6 +55,8 @@ const HISTORY_PAUSE_MS = 1500;
 const HISTORY_ABORT_AFTER_FAILURES = 3;
 /** One scan reads about six months, so a mistake or a block costs little. */
 export const HISTORY_PERIOD_DAYS = 186;
+/** Pause between two history scans of the same user. */
+export const HISTORY_COOLDOWN_MS = 15 * 60 * 1000;
 /** Rough time of one request, to tell the user how long a scan takes. */
 const ESTIMATED_REQUEST_MS = 1000;
 const DEFAULT_LOOKBACK_DAYS = 14;
@@ -117,6 +125,15 @@ interface SyncOptions {
 export class TunnelUnreachableError extends ServiceUnavailableException {
   constructor() {
     super('The tunnel stopped answering');
+  }
+}
+
+/** The hourly cap on requests to the tunnel is used up; try again later. */
+export class TunnelLimitError extends ServiceUnavailableException {
+  constructor() {
+    super(
+      'The hourly limit of requests to the tunnel is used up. Try again later',
+    );
   }
 }
 
@@ -387,6 +404,17 @@ export class WindoorSyncService {
       const pages = await Promise.allSettled(
         batch.map((day) => this.readDay(day)),
       );
+
+      // The hourly cap is shared by everyone: stop and let the hour pass
+      if (
+        pages.some(
+          (page) =>
+            page.status === 'rejected' &&
+            page.reason instanceof TunnelBudgetError,
+        )
+      ) {
+        throw new TunnelLimitError();
+      }
 
       // A refusal (403/429) ends the run at once: insisting only extends a ban
       if (
@@ -711,6 +739,14 @@ export class WindoorSyncService {
     return { start, end, calendar, days, scannedUntil, explicit };
   }
 
+  /** When the user may start another history scan; null when they already can. */
+  private nextScanAt(user: UserDocument): Date | null {
+    const startedAt = user.windoorHistoryStartedAt;
+    if (!startedAt) return null;
+    const next = new Date(startedAt.getTime() + HISTORY_COOLDOWN_MS);
+    return next.getTime() > Date.now() ? next : null;
+  }
+
   /** What the next scan would read and roughly how long it takes. */
   async estimateHistory(userId: string): Promise<SyncHistoryEstimateDto> {
     const user = await this.usersService.findById(userId);
@@ -732,6 +768,7 @@ export class WindoorSyncService {
           )
         : 0,
       scannedUntil: plan.scannedUntil,
+      nextScanAt: this.nextScanAt(user)?.toISOString(),
       complete: plan.calendar.length === 0,
     };
   }
@@ -758,6 +795,15 @@ export class WindoorSyncService {
     }
     if (this.histories.get(userId)?.running) {
       throw new ConflictException('A history scan is already running');
+    }
+
+    const next = this.nextScanAt(user);
+    if (next) {
+      const minutes = Math.ceil((next.getTime() - Date.now()) / 60_000);
+      throw new HttpException(
+        `Scans need a pause between them. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     const plan = this.planHistory(user, userId, from, to);
@@ -788,6 +834,7 @@ export class WindoorSyncService {
       failedDays: 0,
     };
     this.histories.set(userId, status);
+    await this.usersService.setWindoorHistoryStartedAt(userId, new Date());
     void this.runHistory(
       userId,
       ranges,
@@ -836,6 +883,13 @@ export class WindoorSyncService {
             contiguous = false;
           }
         } catch (error) {
+          if (error instanceof TunnelLimitError) {
+            this.logger.warn(
+              'History scan paused: hourly request limit reached',
+            );
+            status.stopped = 'LIMIT';
+            break;
+          }
           if (error instanceof TunnelUnreachableError) {
             this.logger.warn(
               'History scan stopped: the tunnel is not answering',

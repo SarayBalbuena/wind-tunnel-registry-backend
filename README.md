@@ -79,7 +79,10 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    # When the tunnel answers 403/429 the block is stored in MongoDB (collection windoorstates),
    # so every instance keeps away; GET /sync/settings reports it as blockedUntil.
    # "Scan history" reads the next period of about six months and remembers how far it got
-   # (GET /sync/windoor/history/estimate says what it would read). At most six per user every 24 hours.
+   # (GET /sync/windoor/history/estimate says what it would read). At most four per user every 24 hours,
+   # with 15 minutes between them (429 otherwise; the estimate gives nextScanAt).
+   # WINDOOR_MAX_REQUESTS_PER_HOUR=150: hard cap on requests to the tunnel in any hour, for all users
+   # (counted in MongoDB, collection windoorrequests). A scan that hits it pauses with stopped=LIMIT.
    # WINDOOR_AUTO_SYNC=true to also run the daily 07:00 sync.
    ```
 

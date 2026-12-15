@@ -10,6 +10,7 @@ import { User } from '../src/users/schemas/user.schema';
 import { UsedMagicLink } from '../src/auth/schemas/used-magic-link.schema';
 import { SyncedSlot } from '../src/windoor-sync/schemas/synced-slot.schema';
 import { WindoorDay } from '../src/windoor-sync/schemas/windoor-day.schema';
+import { WindoorRequest } from '../src/windoor-sync/schemas/windoor-request.schema';
 import { WindoorState } from '../src/windoor-sync/schemas/windoor-state.schema';
 import { vi } from 'vitest';
 
@@ -47,6 +48,8 @@ describe('AppController (e2e)', () => {
       .overrideProvider(getModelToken(WindoorDay.name))
       .useValue(mockModel)
       .overrideProvider(getModelToken(WindoorState.name))
+      .useValue(mockModel)
+      .overrideProvider(getModelToken(WindoorRequest.name))
       .useValue(mockModel)
       .compile();
 

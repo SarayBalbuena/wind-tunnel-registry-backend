@@ -1,7 +1,11 @@
 import { vi } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
 import { EntriesService } from '../entries/entries.service';
 import { UsersService } from '../users/users.service';
 import {
@@ -9,7 +13,11 @@ import {
   sanitizeWeekdays,
   WindoorSyncService,
 } from './windoor-sync.service';
-import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import {
+  TunnelBlockedError,
+  TunnelBudgetError,
+  WindoorClient,
+} from './windoor.client';
 import { WindoorDayCache } from './windoor-day.cache';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
@@ -41,6 +49,7 @@ describe('WindoorSyncService', () => {
     findOtherDisplayNames: vi.fn(),
     updateWindoorSettings: vi.fn(),
     setWindoorHistoryScannedUntil: vi.fn(),
+    setWindoorHistoryStartedAt: vi.fn(),
   };
 
   /** Trusts first names, so the fixture's "Alex" flights are imported. */
@@ -763,6 +772,90 @@ describe('WindoorSyncService', () => {
       await expect(service.startHistory(userId)).rejects.toThrow(
         /fully scanned/,
       );
+    });
+  });
+
+  describe('pause between history scans', () => {
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000);
+
+    it('remembers when a scan started', async () => {
+      await service.startHistory(userId);
+      await settle(userId);
+
+      expect(users.setWindoorHistoryStartedAt).toHaveBeenCalledWith(
+        userId,
+        expect.any(Date),
+      );
+    });
+
+    it('refuses another scan during the pause, with 429 and the wait', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryStartedAt: minutesAgo(5),
+      });
+
+      const attempt = service.startHistory(userId);
+
+      await expect(attempt).rejects.toBeInstanceOf(HttpException);
+      await expect(attempt).rejects.toMatchObject({ status: 429 });
+      await expect(attempt).rejects.toThrow(/Try again in 10 minutes/);
+      expect(client.fetchDay).not.toHaveBeenCalled();
+      expect(users.setWindoorHistoryStartedAt).not.toHaveBeenCalled();
+    });
+
+    it('allows it again once the pause is over', async () => {
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryStartedAt: minutesAgo(16),
+      });
+
+      await expect(service.startHistory(userId)).resolves.toMatchObject({
+        running: true,
+      });
+      await settle(userId);
+    });
+
+    it('tells in the estimate when the next scan can start', async () => {
+      const started = minutesAgo(5);
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorHistoryStartedAt: started,
+      });
+
+      const estimate = await service.estimateHistory(userId);
+
+      expect(estimate.nextScanAt).toBe(
+        new Date(started.getTime() + 15 * 60_000).toISOString(),
+      );
+    });
+
+    it('leaves it out when the user can scan', async () => {
+      const estimate = await service.estimateHistory(userId);
+      expect(estimate.nextScanAt).toBeUndefined();
+    });
+  });
+
+  describe('hourly request limit', () => {
+    it('pauses the scan with its own reason when the cap is used up', async () => {
+      client.fetchDay.mockRejectedValue(new TunnelBudgetError());
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      expect(client.fetchDay).toHaveBeenCalledTimes(1);
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        stopped: 'LIMIT',
+      });
+    });
+
+    it('answers 503 to a plain sync instead of failing silently', async () => {
+      client.fetchDay.mockRejectedValue(new TunnelBudgetError());
+
+      await expect(service.sync(userId, oneDay)).rejects.toMatchObject({
+        status: 503,
+      });
     });
   });
 

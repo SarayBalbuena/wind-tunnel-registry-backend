@@ -85,6 +85,12 @@ export class UsersService implements OnModuleInit {
     return others.map((other) => other.displayName).filter(Boolean);
   }
 
+  async setWindoorHistoryStartedAt(userId: string, at: Date): Promise<void> {
+    await this.userModel
+      .updateOne({ _id: userId }, { $set: { windoorHistoryStartedAt: at } })
+      .exec();
+  }
+
   /** Moves the history scan progress forward; it never goes back. */
   async setWindoorHistoryScannedUntil(
     userId: string,

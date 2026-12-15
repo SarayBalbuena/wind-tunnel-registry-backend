@@ -1,7 +1,12 @@
 import { ConfigService } from '@nestjs/config';
 import { vi } from 'vitest';
-import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import {
+  TunnelBlockedError,
+  TunnelBudgetError,
+  WindoorClient,
+} from './windoor.client';
 import { WindoorBlockStore } from './windoor-block.store';
+import { WindoorBudgetStore } from './windoor-budget.store';
 
 /** A block store that lives in memory, shared by the clients that get it. */
 const memoryStore = () => {
@@ -15,13 +20,27 @@ const memoryStore = () => {
   };
 };
 
+/** A request counter that lives in memory. */
+const memoryBudget = (used = 0) => {
+  let count = used;
+  return {
+    used: vi.fn(() => Promise.resolve(count)),
+    record: vi.fn(() => {
+      count += 1;
+      return Promise.resolve();
+    }),
+  };
+};
+
 const clientWith = (
   env: Record<string, string | undefined>,
   store = memoryStore(),
+  budget = memoryBudget(),
 ) =>
   new WindoorClient(
     { get: (key: string) => env[key] } as unknown as ConfigService,
     store as unknown as WindoorBlockStore,
+    budget as unknown as WindoorBudgetStore,
   );
 
 describe('WindoorClient', () => {
@@ -46,6 +65,25 @@ describe('WindoorClient', () => {
       expect(
         clientWith({ WINDOOR_SYNC_WEEKDAYS: 'thu,9,' }).syncWeekdays(),
       ).toEqual([4]);
+    });
+  });
+
+  describe('maxRequestsPerHour', () => {
+    it('allows 150 by default and takes a positive number', () => {
+      expect(clientWith({}).maxRequestsPerHour()).toBe(150);
+      expect(
+        clientWith({
+          WINDOOR_MAX_REQUESTS_PER_HOUR: '60',
+        }).maxRequestsPerHour(),
+      ).toBe(60);
+      expect(
+        clientWith({ WINDOOR_MAX_REQUESTS_PER_HOUR: '0' }).maxRequestsPerHour(),
+      ).toBe(150);
+      expect(
+        clientWith({
+          WINDOOR_MAX_REQUESTS_PER_HOUR: 'many',
+        }).maxRequestsPerHour(),
+      ).toBe(150);
     });
   });
 
@@ -152,6 +190,31 @@ describe('WindoorClient', () => {
       );
       expect(fetchMock).not.toHaveBeenCalled();
       await expect(other.blockedUntil()).resolves.toBeInstanceOf(Date);
+    });
+
+    it('counts every request and stops once the hourly cap is used up', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(page('x'));
+      vi.stubGlobal('fetch', fetchMock);
+      const budget = memoryBudget();
+      const client = clientWith(
+        {
+          WINDOOR_BASE_URL: 'https://tunnel.example',
+          WINDOOR_TOKEN: 'secret-token',
+          WINDOOR_MIN_INTERVAL_MS: '0',
+          WINDOOR_MAX_REQUESTS_PER_HOUR: '2',
+        },
+        memoryStore(),
+        budget,
+      );
+
+      await client.fetchDay('2020-01-02');
+      await client.fetchDay('2020-01-03');
+      await expect(client.fetchDay('2020-01-04')).rejects.toBeInstanceOf(
+        TunnelBudgetError,
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(budget.record).toHaveBeenCalledTimes(2);
     });
 
     it('does not treat other errors as a block', async () => {

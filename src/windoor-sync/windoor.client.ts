@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { WindoorBlockStore } from './windoor-block.store';
+import { WindoorBudgetStore } from './windoor-budget.store';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const USER_AGENT = 'wind-tunnel-logbook/1.0 (personal logbook sync)';
@@ -9,6 +10,8 @@ const DEFAULT_BLOCK_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_BLOCK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 /** Minimum gap between two requests to the tunnel, whoever asks for them. */
 const DEFAULT_MIN_INTERVAL_MS = 1000;
+/** Most requests to the tunnel in any hour, for all users together. */
+const DEFAULT_MAX_REQUESTS_PER_HOUR = 150;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -17,6 +20,13 @@ const sleep = (ms: number) =>
 export class TunnelBlockedError extends Error {
   constructor(readonly status: number) {
     super(`The tunnel is refusing requests (${status})`);
+  }
+}
+
+/** The hourly cap on requests is used up: wait, nothing is wrong with the tunnel. */
+export class TunnelBudgetError extends Error {
+  constructor() {
+    super('The hourly limit of requests to the tunnel is used up');
   }
 }
 
@@ -34,6 +44,7 @@ export class WindoorClient {
   constructor(
     private readonly config: ConfigService,
     private readonly blockStore: WindoorBlockStore,
+    private readonly budgetStore: WindoorBudgetStore,
   ) {}
 
   /** When the tunnel can be asked again, or null when nothing is blocking us. */
@@ -72,6 +83,16 @@ export class WindoorClient {
   minIntervalMs(): number {
     const raw = Number(this.config.get<string>('WINDOOR_MIN_INTERVAL_MS'));
     return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_MIN_INTERVAL_MS;
+  }
+
+  /** `WINDOOR_MAX_REQUESTS_PER_HOUR`, 150 by default. */
+  maxRequestsPerHour(): number {
+    const raw = Number(
+      this.config.get<string>('WINDOOR_MAX_REQUESTS_PER_HOUR'),
+    );
+    return Number.isInteger(raw) && raw > 0
+      ? raw
+      : DEFAULT_MAX_REQUESTS_PER_HOUR;
   }
 
   /** @param date YYYY-MM-DD */
@@ -113,6 +134,12 @@ export class WindoorClient {
     base: string,
     token: string,
   ): Promise<string> {
+    // Counted inside the queue, one request at a time, so the cap is exact
+    if ((await this.budgetStore.used()) >= this.maxRequestsPerHour()) {
+      throw new TunnelBudgetError();
+    }
+    await this.budgetStore.record();
+
     const url = new URL('/index.php', base);
     url.searchParams.set('ctrl', 'page');
     url.searchParams.set('page', 'backoffice-daily');

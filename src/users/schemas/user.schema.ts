@@ -47,6 +47,10 @@ export class User {
   /** Last day (YYYY-MM-DD) up to which the history scan has read the tunnel without gaps. */
   @Prop({ type: String })
   windoorHistoryScannedUntil?: string;
+
+  /** When the user last started a history scan; scans need a pause between them. */
+  @Prop({ type: Date })
+  windoorHistoryStartedAt?: Date;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

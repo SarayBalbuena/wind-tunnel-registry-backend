@@ -44,7 +44,7 @@ describe('WindoorSyncController', () => {
       const handler = (controller as unknown as Record<string, object>)
         .startHistory;
       expect(Reflect.getMetadata('THROTTLER:LIMITwindoor-sync', handler)).toBe(
-        6,
+        4,
       );
       expect(Reflect.getMetadata('THROTTLER:TTLwindoor-sync', handler)).toBe(
         HISTORY_THROTTLE_TTL_MS,
