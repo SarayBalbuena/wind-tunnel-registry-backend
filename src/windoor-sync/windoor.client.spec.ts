@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { vi } from 'vitest';
-import { WindoorClient } from './windoor.client';
+import { TunnelBlockedError, WindoorClient } from './windoor.client';
 
 const clientWith = (env: Record<string, string | undefined>) =>
   new WindoorClient({
@@ -61,6 +61,83 @@ describe('WindoorClient', () => {
       const url = String((fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]);
       expect(url).toContain('time=2026_10_29');
       vi.unstubAllGlobals();
+    });
+
+    const configured = () =>
+      clientWith({
+        WINDOOR_BASE_URL: 'https://tunnel.example',
+        WINDOOR_TOKEN: 'secret-token',
+      });
+    const page = (body: string) => ({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(body),
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('identifies itself with its own User-Agent', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(page('x'));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await configured().fetchDay('2020-01-02');
+
+      const init = fetchMock.mock.calls[0][1] as { headers: object };
+      expect(init.headers).toMatchObject({
+        'User-Agent': expect.stringContaining('wind-tunnel-logbook') as string,
+      });
+    });
+
+    it('stops asking for a while after a 403 or 429', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue({ ok: false, status: 429, headers: new Headers() });
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+
+      await expect(client.fetchDay('2020-01-02')).rejects.toBeInstanceOf(
+        TunnelBlockedError,
+      );
+      await expect(client.fetchDay('2020-01-03')).rejects.toBeInstanceOf(
+        TunnelBlockedError,
+      );
+      // The second call never reached the tunnel
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not treat other errors as a block', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+
+      await expect(client.fetchDay('2020-01-02')).rejects.not.toBeInstanceOf(
+        TunnelBlockedError,
+      );
+      await expect(client.fetchDay('2020-01-03')).rejects.not.toBeInstanceOf(
+        TunnelBlockedError,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads a past day only once', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(page('<p>day</p>'));
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+
+      await client.fetchDay('2020-01-02');
+      await expect(client.fetchDay('2020-01-02')).resolves.toBe('<p>day</p>');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('always re-reads today, which can still change', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(page('x'));
+      vi.stubGlobal('fetch', fetchMock);
+      const client = configured();
+      const today = new Date().toISOString().slice(0, 10);
+
+      await client.fetchDay(today);
+      await client.fetchDay(today);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });
