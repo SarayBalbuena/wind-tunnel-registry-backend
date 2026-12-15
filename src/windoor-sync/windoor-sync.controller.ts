@@ -10,7 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
 import {
   ApiCookieAuth,
@@ -28,6 +28,8 @@ import { SyncSettingsResponseDto } from './dto/sync-settings-response.dto';
 import { SyncWindoorDto } from './dto/sync-windoor.dto';
 import { UpdateSyncSettingsDto } from './dto/update-sync-settings.dto';
 import { WindoorSyncService } from './windoor-sync.service';
+
+export const HISTORY_THROTTLE_TTL_MS = 24 * 60 * 60 * 1000;
 
 @ApiTags('Windoor sync')
 @ApiCookieAuth('access_token')
@@ -73,6 +75,8 @@ export class WindoorSyncController {
 
   @Post('windoor/history')
   @UseGuards(ThrottlerGuard)
+  // A full scan walks the whole logbook: twice a day per user is plenty
+  @Throttle({ 'windoor-sync': { limit: 2, ttl: HISTORY_THROTTLE_TTL_MS } })
   @HttpCode(202)
   @ApiOperation({
     summary:
@@ -80,6 +84,10 @@ export class WindoorSyncController {
   })
   @ApiResponse({ status: 202, type: SyncHistoryStatusDto })
   @ApiResponse({ status: 409, description: 'A scan is already running' })
+  @ApiResponse({
+    status: 429,
+    description: 'At most two history scans per user every 24 hours',
+  })
   startHistory(@Body() dto: SyncHistoryDto, @Req() req: Request) {
     const user = req.user as UserDocument;
     return this.service.startHistory(user._id.toString(), dto.from);

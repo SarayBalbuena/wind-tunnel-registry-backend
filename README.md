@@ -70,14 +70,15 @@ A specialized backend to track and manage wind tunnel flight time, built with Ne
    WINDOOR_TOKEN=your_backoffice_token   # secret, never commit
    # The tunnel is only read when a user asks ("Sync now" / "Scan full history"), and only on
    # Thursdays. Optional: WINDOOR_SYNC_WEEKDAYS=1,4 (0=Sunday ... 6=Saturday, or *) is the default for users
-   # who did not choose their own days (PUT /sync/settings { weekdays }), and
+   # who did not choose their own days (PUT /sync/settings { weekdays }).
    # The sync identifies itself with a User-Agent, pauses 1.5 s between days of a full scan,
-   # keeps past days in memory, and stops for an hour after the tunnel answers 403 or 429.
+   # and stops for an hour after the tunnel answers 403 or 429.
    # WINDOOR_MIN_INTERVAL_MS=1000: minimum gap between any two requests to the tunnel, for all users.
    # Each day read from the tunnel is stored in MongoDB (collection windoordays) and shared by
    # all users: finished days are never read again, today's at most every 15 minutes.
    # When the tunnel answers 403/429 the block is stored in MongoDB (collection windoorstates),
    # so every instance keeps away; GET /sync/settings reports it as blockedUntil.
+   # A full history scan can be started twice per user every 24 hours (429 afterwards).
    # WINDOOR_AUTO_SYNC=true to also run the daily 07:00 sync.
    ```
 
