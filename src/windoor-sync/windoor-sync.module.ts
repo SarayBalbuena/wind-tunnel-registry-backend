@@ -4,7 +4,14 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { EntriesModule } from '../entries/entries.module';
 import { UsersModule } from '../users/users.module';
 import { SyncedSlot, SyncedSlotSchema } from './schemas/synced-slot.schema';
+import { WindoorDay, WindoorDaySchema } from './schemas/windoor-day.schema';
+import {
+  WindoorState,
+  WindoorStateSchema,
+} from './schemas/windoor-state.schema';
 import { WindoorClient } from './windoor.client';
+import { WindoorBlockStore } from './windoor-block.store';
+import { WindoorDayCache } from './windoor-day.cache';
 import { WindoorSyncController } from './windoor-sync.controller';
 import { WindoorSyncService } from './windoor-sync.service';
 
@@ -12,6 +19,8 @@ import { WindoorSyncService } from './windoor-sync.service';
   imports: [
     MongooseModule.forFeature([
       { name: SyncedSlot.name, schema: SyncedSlotSchema },
+      { name: WindoorDay.name, schema: WindoorDaySchema },
+      { name: WindoorState.name, schema: WindoorStateSchema },
     ]),
     // Per user (the guard runs after JwtAuthGuard), shared by the sync and the
     // settings routes: each sync reads up to 31 pages from the tunnel.
@@ -28,6 +37,11 @@ import { WindoorSyncService } from './windoor-sync.service';
     UsersModule,
   ],
   controllers: [WindoorSyncController],
-  providers: [WindoorSyncService, WindoorClient],
+  providers: [
+    WindoorSyncService,
+    WindoorClient,
+    WindoorDayCache,
+    WindoorBlockStore,
+  ],
 })
 export class WindoorSyncModule {}

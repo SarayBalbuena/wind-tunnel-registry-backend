@@ -9,7 +9,8 @@ import {
   sanitizeWeekdays,
   WindoorSyncService,
 } from './windoor-sync.service';
-import { WindoorClient } from './windoor.client';
+import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import { WindoorDayCache } from './windoor-day.cache';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
 
@@ -31,7 +32,9 @@ describe('WindoorSyncService', () => {
     isAutoSyncEnabled: vi.fn(),
     syncWeekdays: vi.fn(),
     fetchDay: vi.fn(),
+    blockedUntil: vi.fn(),
   };
+  const dayCache = { get: vi.fn(), set: vi.fn() };
   const users = {
     findById: vi.fn(),
     findWithWindoorNames: vi.fn(),
@@ -78,6 +81,9 @@ describe('WindoorSyncService', () => {
     // Every day by default; the Thursday tests narrow it
     client.syncWeekdays.mockReturnValue([0, 1, 2, 3, 4, 5, 6]);
     client.fetchDay.mockResolvedValue(EMPTY_PAGE);
+    client.blockedUntil.mockResolvedValue(null);
+    dayCache.get.mockResolvedValue(null);
+    dayCache.set.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -86,6 +92,7 @@ describe('WindoorSyncService', () => {
         { provide: EntriesService, useValue: entries },
         { provide: UsersService, useValue: users },
         { provide: WindoorClient, useValue: client },
+        { provide: WindoorDayCache, useValue: dayCache },
       ],
     }).compile();
     service = module.get(WindoorSyncService);
@@ -606,6 +613,19 @@ describe('WindoorSyncService', () => {
       });
     });
 
+    it('stops on the first refusal (403/429) instead of insisting', async () => {
+      client.fetchDay.mockRejectedValue(new TunnelBlockedError(429));
+
+      await service.startHistory(userId);
+      await settle(userId);
+
+      expect(client.fetchDay).toHaveBeenCalledTimes(1);
+      expect(service.getHistory(userId)).toMatchObject({
+        running: false,
+        stopped: 'UNREACHABLE',
+      });
+    });
+
     it('lets a new scan start after one was stopped', async () => {
       client.fetchDay.mockRejectedValue(new Error('down'));
       await service.startHistory(userId);
@@ -623,6 +643,54 @@ describe('WindoorSyncService', () => {
         running: false,
         chunks: 0,
       });
+    });
+  });
+
+  describe('block status in the settings', () => {
+    it('reports until when the tunnel is refusing requests', async () => {
+      client.blockedUntil.mockResolvedValue(new Date('2026-12-15T18:30:00Z'));
+
+      await expect(service.getSettings(userId)).resolves.toMatchObject({
+        blockedUntil: '2026-12-15T18:30:00.000Z',
+      });
+    });
+
+    it('leaves it out when nothing is blocking', async () => {
+      const settings = await service.getSettings(userId);
+
+      expect(settings.blockedUntil).toBeUndefined();
+    });
+  });
+
+  describe('shared day cache', () => {
+    it('does not ask the tunnel for a day that is already stored', async () => {
+      dayCache.get.mockResolvedValue([]);
+
+      const result = await service.sync(userId, oneDay);
+
+      expect(client.fetchDay).not.toHaveBeenCalled();
+      expect(result.daysScanned).toBe(1);
+    });
+
+    it('stores what it read for the next user', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      entries.create.mockResolvedValue({ id: 'entry-id' });
+
+      await service.sync(userId, oneDay);
+
+      expect(dayCache.set).toHaveBeenCalledWith(
+        '2026-10-29',
+        expect.arrayContaining([expect.objectContaining({ time: '18:30' })]),
+      );
+    });
+
+    it('does not store a day it could not read', async () => {
+      client.fetchDay.mockRejectedValue(new Error('down'));
+
+      await service.sync(userId, oneDay);
+
+      expect(dayCache.set).not.toHaveBeenCalled();
     });
   });
 

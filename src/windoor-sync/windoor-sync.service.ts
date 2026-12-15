@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
@@ -23,7 +24,8 @@ import {
   SyncedSlot,
   SyncedSlotDocument,
 } from './schemas/synced-slot.schema';
-import { WindoorClient } from './windoor.client';
+import { TunnelBlockedError, WindoorClient } from './windoor.client';
+import { WindoorDayCache } from './windoor-day.cache';
 import {
   accountParts,
   nameSourceOf,
@@ -42,7 +44,7 @@ export const HISTORY_START = '2023-09-23';
 
 /** A full scan is slow on purpose: one day at a time, with a pause. */
 const HISTORY_CONCURRENCY = 1;
-const HISTORY_PAUSE_MS = 400;
+const HISTORY_PAUSE_MS = 1500;
 const HISTORY_ABORT_AFTER_FAILURES = 5;
 const DEFAULT_LOOKBACK_DAYS = 14;
 const CONCURRENCY = 4;
@@ -104,7 +106,7 @@ interface SyncOptions {
 }
 
 /** The tunnel stopped answering: keep going would only make things worse. */
-export class TunnelUnreachableError extends Error {
+export class TunnelUnreachableError extends ServiceUnavailableException {
   constructor() {
     super('The tunnel stopped answering');
   }
@@ -136,19 +138,24 @@ export class WindoorSyncService {
     private readonly entriesService: EntriesService,
     private readonly usersService: UsersService,
     private readonly client: WindoorClient,
+    private readonly dayCache: WindoorDayCache,
   ) {}
 
   async getSettings(userId: string): Promise<SyncSettingsResponseDto> {
     const user = await this.usersService.findById(userId);
-    return this.buildSettings(user);
+    return this.buildSettings(user, await this.client.blockedUntil());
   }
 
-  private buildSettings(user: UserDocument | null): SyncSettingsResponseDto {
+  private buildSettings(
+    user: UserDocument | null,
+    blockedUntil: Date | null = null,
+  ): SyncSettingsResponseDto {
     const displayName = user?.displayName ?? '';
     const account = accountParts(displayName);
     const source = nameSourceOf(user ?? { displayName });
     return {
       available: this.client.isConfigured(),
+      blockedUntil: blockedUntil?.toISOString(),
       weekdays:
         sanitizeWeekdays(user?.windoorWeekdays) ?? this.client.syncWeekdays(),
       autoSync: this.client.isAutoSyncEnabled(),
@@ -269,7 +276,7 @@ export class WindoorSyncService {
         windoorTrustFirstName: dto.trustFirstName,
       }),
     });
-    return this.buildSettings(updated);
+    return this.buildSettings(updated, await this.client.blockedUntil());
   }
 
   /** Runs for every user that picked names, once a day. */
@@ -370,8 +377,19 @@ export class WindoorSyncService {
       if (options.shouldStop?.()) break;
       const batch = days.slice(i, i + step);
       const pages = await Promise.allSettled(
-        batch.map((day) => this.client.fetchDay(day)),
+        batch.map((day) => this.readDay(day)),
       );
+
+      // A refusal (403/429) ends the run at once: insisting only extends a ban
+      if (
+        pages.some(
+          (page) =>
+            page.status === 'rejected' &&
+            page.reason instanceof TunnelBlockedError,
+        )
+      ) {
+        throw new TunnelUnreachableError();
+      }
 
       failedInARow = pages.every((page) => page.status === 'rejected')
         ? failedInARow + 1
@@ -400,7 +418,7 @@ export class WindoorSyncService {
           continue;
         }
 
-        const slots = parseDailyPage(page.value);
+        const slots = page.value;
         for (const target of dayTargets) {
           (results.get(target.userId) as SyncResultDto).daysScanned++;
         }
@@ -435,6 +453,16 @@ export class WindoorSyncService {
     }
 
     return results;
+  }
+
+  /** The slots of a day: from the shared cache, or else from the tunnel. */
+  private async readDay(day: string): Promise<ParsedSlot[]> {
+    const cached = await this.dayCache.get(day);
+    if (cached) return cached;
+
+    const slots = parseDailyPage(await this.client.fetchDay(day));
+    await this.dayCache.set(day, slots);
+    return slots;
   }
 
   private weekdaysOf(target: SyncTarget): number[] {
