@@ -127,4 +127,4 @@ The application is configured for **Continuous Deployment** on [Koyeb](https://w
 
 ## 📄 License
 
-This project is [UNLICENSED](LICENSE).
+This project is licensed under the [MIT License](LICENSE).
