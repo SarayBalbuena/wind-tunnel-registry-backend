@@ -1,0 +1,19 @@
+name: Weekly Dependabot consolidation
+
+on:
+  schedule:
+    - cron: '0 8 * * 3' # Wednesdays, 08:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: dependabot-consolidate
+  cancel-in-progress: false
+
+jobs:
+  consolidate:
+    uses: SarayBalbuena/repo-standards-plugin/.github/workflows/dependabot-consolidate.yml@v1
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    secrets: inherit

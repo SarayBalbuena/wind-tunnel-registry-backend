@@ -7,6 +7,7 @@
   "packageManager": "pnpm@9.15.4",
   "license": "MIT",
   "scripts": {
+    "prepare": "[ -d .git ] && git config core.hooksPath .githooks || true",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
