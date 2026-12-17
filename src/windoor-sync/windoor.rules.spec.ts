@@ -27,6 +27,7 @@ describe('matchSlot', () => {
       minutes: 30,
       reason: null,
       matches: 1,
+      fullName: true,
     });
   });
 

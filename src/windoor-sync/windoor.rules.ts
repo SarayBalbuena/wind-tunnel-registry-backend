@@ -27,6 +27,8 @@ export interface SlotMatch {
   reason: ConfirmReason | null;
   /** How many people in the slot carry one of the user's names. */
   matches: number;
+  /** Every match is on a name and surname, never on a first name alone. */
+  fullName: boolean;
 }
 
 export interface MatchOptions {
@@ -86,5 +88,6 @@ export function matchSlot(
     minutes: rows[0].minutes,
     reason,
     matches: rows.length,
+    fullName: rows.every((row) => row.entry.kind === 'FULL'),
   };
 }

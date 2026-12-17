@@ -477,9 +477,11 @@ export class WindoorSyncService {
           for (const { target, match } of found) {
             if (!dayTargets.includes(target)) continue;
             // Two accounts under the same name: neither can be sure it is
-            // theirs, unless the user says the other accounts are also theirs
+            // theirs. The user can say the other accounts are also theirs,
+            // but only for a name and surname: a first name alone is shared
+            // by too many people to be trusted
             const sharedWithOthers =
-              found.length > 1 && !target.ownOtherAccounts;
+              found.length > 1 && !(target.ownOtherAccounts && match.fullName);
             await this.processSlot(
               target.userId,
               slot,
@@ -605,6 +607,15 @@ export class WindoorSyncService {
     );
 
     if (!upserted.upsertedId) {
+      // A slot that only waited because of another account under the same
+      // name is imported now that the user owns that account
+      if (
+        !reason &&
+        !logged &&
+        (await this.resolveSharedPending(userId, slot, externalKey, result))
+      ) {
+        return;
+      }
       result.skipped++;
       return;
     }
@@ -637,6 +648,31 @@ export class WindoorSyncService {
       this.logger.error(`Could not create entry for ${slot.date}`, error);
       result.failedDays.push(slot.date);
     }
+  }
+
+  /** Imports a slot that was left pending only for sharing the name with another account. */
+  private async resolveSharedPending(
+    userId: string,
+    slot: ParsedSlot,
+    externalKey: string,
+    result: SyncResultDto,
+  ): Promise<boolean> {
+    const pending = await this.slotModel.exists({
+      user: userId,
+      externalKey,
+      status: SlotStatus.PENDING,
+      reason: 'OTHER_USER',
+    });
+    if (!pending) return false;
+
+    try {
+      await this.confirm(pending._id.toString(), userId);
+      result.imported++;
+    } catch (error) {
+      this.logger.error(`Could not import pending slot ${externalKey}`, error);
+      result.failedDays.push(slot.date);
+    }
+    return true;
   }
 
   async findPending(userId: string): Promise<PendingSlotResponseDto[]> {
