@@ -13,6 +13,14 @@ Please include a short summary of the change and which issue is fixed. Please al
 
 -
 
+## Testing
+
+- How was it verified? (commands run, manual steps)
+
+## Risk and how to revert
+
+- What could break, and is a plain revert of the squash commit enough?
+
 # Type of change
 
 -   [ ] Chore (changes to the build process or auxiliary tools and libraries)

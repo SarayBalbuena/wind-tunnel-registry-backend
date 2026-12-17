@@ -1,0 +1,14 @@
+#!/bin/sh
+# repo-standards: last local gate, the same checks CI runs. Skip once with --no-verify.
+
+branch=$(git branch --show-current)
+if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+  echo "pre-push: never push straight to $branch, open a pull request." >&2
+  exit 1
+fi
+
+echo "pre-push: lint, build and tests (what CI runs)..." >&2
+pnpm run lint && pnpm run build && pnpm exec vitest run || {
+  echo "pre-push: a check failed. Fix it before pushing (or use --no-verify)." >&2
+  exit 1
+}

@@ -1,0 +1,11 @@
+#!/bin/sh
+# repo-standards: never commit on main. Enabled by the "prepare" script
+# (git config core.hooksPath .githooks). Skip once with --no-verify.
+
+branch=$(git branch --show-current)
+if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+  echo "pre-commit: never commit on $branch. Create a branch first (git switch -c <type>/<kebab-desc>)." >&2
+  exit 1
+fi
+
+# Repo-specific steps (formatter, styleguide...) go below this line.

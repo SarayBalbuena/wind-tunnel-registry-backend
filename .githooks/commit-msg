@@ -1,0 +1,13 @@
+#!/bin/sh
+# repo-standards: Conventional Commits, <type>(<scope>): lowercase summary.
+# Merge, fixup and squash commits are exempt. Skip once with --no-verify.
+
+subject=$(head -n 1 "$1")
+case "$subject" in Merge\ *|fixup!\ *|squash!\ *|Revert\ *) exit 0 ;; esac
+
+if ! printf '%s' "$subject" | grep -Eq '^(feat|fix|refactor|style|test|docs|chore|perf)(\([a-z0-9._-]+\))?!?: [^A-Z].*[^.]$'; then
+  echo "commit-msg: use '<type>(<scope>): lowercase summary' (scope optional, no trailing period)." >&2
+  echo "  types: feat fix refactor style test docs chore perf" >&2
+  echo "  got:   $subject" >&2
+  exit 1
+fi

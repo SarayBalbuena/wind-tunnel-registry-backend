@@ -15,7 +15,15 @@ pnpm exec vitest run src/entries   # tests for one module
 pnpm run test:coverage
 ```
 
-CI (`.github/workflows/ci.yml`) runs **lint → build → test** on PRs to `main`. Run all three before you call a change done.
+CI (`.github/workflows/ci.yml`) runs **audit → lint → build → test** on PRs to `main`. Run lint, build and test before you call a change done.
+
+## Shared standards
+
+This repo follows `SarayBalbuena/repo-standards-plugin` (`@v1`): CI, the `PR conventions` check and the weekly Dependabot consolidation are reusable workflows called from `.github/workflows/`.
+
+- Branches `<type>/<kebab-desc>`, commits `type(scope): lowercase summary` (scope optional), PR titles `[TYPE] - Summary`, body from `.github/pull_request_template.md`. The `PR conventions` check enforces all of it.
+- Git hooks in `.githooks/` (enabled by `pnpm install`): no commits on `main`, commit message format, lint/build/test before push.
+- Open PRs with the `repo-standards:create-pull-request` skill. Never merge unless asked.
 
 ## Layout
 
