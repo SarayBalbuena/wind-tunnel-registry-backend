@@ -22,6 +22,12 @@ import { WindoorDayCache } from './windoor-day.cache';
 import { DAILY_PAGE, EMPTY_PAGE } from './windoor.fixture';
 import { SyncedSlot } from './schemas/synced-slot.schema';
 
+// The 18:30 slot with the full name instead of the first name alone
+const FULL_NAME_PAGE = DAILY_PAGE.replace(
+  `proflyer">Alex</span></strong> (30')`,
+  `proflyer">Alex Rivera</span></strong> (30')`,
+);
+
 describe('WindoorSyncService', () => {
   let service: WindoorSyncService;
   const userId = '64b7f0c2a1b2c3d4e5f60718';
@@ -200,29 +206,138 @@ describe('WindoorSyncService', () => {
     });
 
     it('imports a shared name without asking when the user owns the other accounts', async () => {
-      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      client.fetchDay.mockResolvedValue(FULL_NAME_PAGE);
       slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
       users.findById.mockResolvedValue({
         ...trusting,
+        windoorNames: ['Alex Rivera'],
         windoorOwnOtherAccounts: true,
       });
       users.findWithWindoorNames.mockResolvedValue([
         {
           _id: { toString: () => 'other-user' },
           displayName: 'Alex Rivera',
-          windoorNames: ['Alex'],
+          windoorNames: ['Alex Rivera'],
           windoorTrustFirstName: true,
         },
       ]);
 
       const result = await service.sync(userId, oneDay);
 
-      // Only the shared Thursday session still asks
-      expect(storedSlots().map((slot) => slot.reason)).toEqual([
-        undefined,
-        'SHARED',
+      expect(storedSlots().map((slot) => slot.reason)).toEqual([undefined]);
+      expect(result.pending).toBe(0);
+    });
+
+    it('still asks about a first name alone when the user owns the other accounts', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorNames: ['Alex'],
+        windoorOwnOtherAccounts: true,
+      });
+      users.findWithWindoorNames.mockResolvedValue([
+        {
+          _id: { toString: () => 'other-user' },
+          displayName: 'Alex Torres',
+          windoorNames: ['Alex'],
+          windoorTrustFirstName: true,
+        },
       ]);
-      expect(result).toMatchObject({ pending: 1 });
+
+      await service.sync(userId, oneDay);
+
+      expect(entries.create).not.toHaveBeenCalled();
+      expect(new Set(storedSlots().map((slot) => slot.reason))).toEqual(
+        new Set(['OTHER_USER']),
+      );
+    });
+
+    it('still asks about an alias when the user owns the other accounts', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorAliases: ['Casey'],
+        windoorNames: ['Casey'],
+        windoorOwnOtherAccounts: true,
+      });
+      users.findWithWindoorNames.mockResolvedValue([
+        {
+          _id: { toString: () => 'other-user' },
+          displayName: 'Alex Rivera',
+          windoorAliases: ['Casey'],
+          windoorNames: ['Casey'],
+          windoorTrustFirstName: true,
+        },
+      ]);
+
+      const result = await service.sync(userId, oneDay);
+
+      expect(entries.create).not.toHaveBeenCalled();
+      expect(result.pending).toBe(1);
+      expect(storedSlots().map((slot) => slot.reason)).toEqual(['UNVERIFIED']);
+    });
+
+    it('asks as before when only the other account owns its accounts', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      users.findById.mockResolvedValue(trusting);
+      users.findWithWindoorNames.mockResolvedValue([
+        {
+          _id: { toString: () => 'other-user' },
+          displayName: 'Alex Rivera',
+          windoorNames: ['Alex'],
+          windoorTrustFirstName: true,
+          windoorOwnOtherAccounts: true,
+        },
+      ]);
+
+      await service.sync(userId, oneDay);
+
+      expect(storedSlots().map((slot) => slot.reason)).toEqual([
+        'OTHER_USER',
+        'OTHER_USER',
+      ]);
+    });
+
+    it('imports a slot left pending for a shared name once the user owns the other account', async () => {
+      client.fetchDay.mockResolvedValue(FULL_NAME_PAGE);
+      // The slots already exist as pending, so the upsert inserts nothing
+      slotModel.updateOne.mockResolvedValue({ upsertedId: null });
+      slotModel.exists.mockResolvedValueOnce({
+        _id: { toString: () => 'slot-1' },
+      });
+      slotModel.findOneAndUpdate.mockReturnValue({
+        exec: () =>
+          Promise.resolve({
+            _id: 'slot-1',
+            type: 'INDIVIDUAL',
+            date: '2026-10-29',
+            minutes: 30,
+            note: 'x',
+          }),
+      });
+      entries.create.mockResolvedValue({ id: 'entry-1' });
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorNames: ['Alex Rivera'],
+        windoorOwnOtherAccounts: true,
+      });
+      users.findWithWindoorNames.mockResolvedValue([
+        {
+          _id: { toString: () => 'other-user' },
+          displayName: 'Alex Rivera',
+          windoorNames: ['Alex Rivera'],
+          windoorTrustFirstName: true,
+        },
+      ]);
+
+      const result = await service.sync(userId, oneDay);
+
+      expect(slotModel.findOneAndUpdate).toHaveBeenCalled();
+      expect(entries.create).toHaveBeenCalled();
+      expect(result.imported).toBeGreaterThan(0);
     });
 
     it('never writes anything for the other accounts it only looks at', async () => {
