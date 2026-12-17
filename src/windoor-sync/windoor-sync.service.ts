@@ -55,6 +55,11 @@ const HISTORY_PAUSE_MS = 1500;
 const HISTORY_ABORT_AFTER_FAILURES = 3;
 /** One scan reads about six months, so a mistake or a block costs little. */
 export const HISTORY_PERIOD_DAYS = 186;
+/**
+ * Requests left untouched for everyone else in the hour: a scan only reads as
+ * many days as fit in the rest, so it does not stop halfway on the limit.
+ */
+export const HISTORY_BUDGET_MARGIN = 10;
 /** Pause between two history scans of the same user. */
 export const HISTORY_COOLDOWN_MS = 15 * 60 * 1000;
 /** Rough time of one request, to tell the user how long a scan takes. */
@@ -756,32 +761,81 @@ export class WindoorSyncService {
   }
 
   /**
-   * What the next history scan would read. Without `from` it continues where
-   * the last one stopped, for about six months; with `from` it is an explicit
-   * range up to `to` (today by default) that does not move the progress.
+   * What the next history scan would read. Without `from` it reads the newest
+   * days not read yet and goes back one scan at a time: from today (or the day
+   * before the oldest day read) towards the start of the logbook, or towards
+   * `windoorHistoryScannedUntil` for users who scanned forwards before. It
+   * stops at about six months, or earlier when the rest of the hourly request
+   * limit (`maxDays` days) runs out. With `from` it is an explicit range up to
+   * `to` (today by default) that does not move the progress.
    */
   private planHistory(
     user: UserDocument,
     userId: string,
     from?: string,
     to?: string,
+    maxDays: number = Number.POSITIVE_INFINITY,
   ) {
     const today = toIsoDate(new Date());
     const scannedUntil = user.windoorHistoryScannedUntil;
-    const explicit = Boolean(from);
-    const start = from
-      ? from.slice(0, 10)
-      : scannedUntil
-        ? addDays(scannedUntil, 1)
-        : HISTORY_START;
-    const periodEnd = explicit
-      ? today
-      : addDays(start, HISTORY_PERIOD_DAYS - 1);
-    const requested = to?.slice(0, 10) ?? periodEnd;
-    const end = requested < today ? requested : today;
+    const scannedFrom = user.windoorHistoryScannedFrom;
+    const target = [toTarget(user, userId)];
+
+    if (from) {
+      const start = from.slice(0, 10);
+      const requested = to?.slice(0, 10) ?? today;
+      const end = requested < today ? requested : today;
+      const calendar = start <= end ? daysBetween(start, end) : [];
+      const days = this.readableDays(calendar, target);
+      return {
+        start,
+        end,
+        calendar,
+        days,
+        scannedUntil,
+        scannedFrom,
+        explicit: true,
+        complete: calendar.length === 0,
+      };
+    }
+
+    const floor = scannedUntil ? addDays(scannedUntil, 1) : HISTORY_START;
+    const ceiling = scannedFrom ? addDays(scannedFrom, -1) : today;
+    const end = ceiling < today ? ceiling : today;
+    const oldest = addDays(end, -(HISTORY_PERIOD_DAYS - 1));
+    const limit = oldest > floor ? oldest : floor;
+
+    // Walk back from the newest day until the period or the budget ends
+    let start = addDays(end, 1);
+    let readable = 0;
+    for (let day = end; day >= limit; day = addDays(day, -1)) {
+      if (this.allowsDay(target[0], day)) {
+        if (readable >= maxDays) break;
+        readable++;
+      }
+      start = day;
+    }
+
     const calendar = start <= end ? daysBetween(start, end) : [];
-    const days = this.readableDays(calendar, [toTarget(user, userId)]);
-    return { start, end, calendar, days, scannedUntil, explicit };
+    const days = this.readableDays(calendar, target);
+    return {
+      start,
+      end,
+      calendar,
+      days,
+      scannedUntil,
+      scannedFrom,
+      explicit: false,
+      complete: floor > end,
+    };
+  }
+
+  /** Days a scan may read now without reaching the hourly request limit. */
+  private async historyDayBudget(): Promise<number> {
+    return Math.max(
+      0,
+      (await this.client.remainingRequests()) - HISTORY_BUDGET_MARGIN,
+    );
   }
 
   /** When the user may start another history scan; null when they already can. */
@@ -797,7 +851,14 @@ export class WindoorSyncService {
     const user = await this.usersService.findById(userId);
     if (!user) throw new NotFoundException('User not found');
 
-    const plan = this.planHistory(user, userId);
+    const budget = await this.historyDayBudget();
+    const plan = this.planHistory(
+      user,
+      userId,
+      undefined,
+      undefined,
+      budget || undefined,
+    );
     return {
       from: plan.start,
       to: plan.end,
@@ -813,16 +874,17 @@ export class WindoorSyncService {
           )
         : 0,
       scannedUntil: plan.scannedUntil,
+      scannedFrom: plan.scannedFrom,
       nextScanAt: this.nextScanAt(user)?.toISOString(),
-      complete: plan.calendar.length === 0,
+      complete: plan.complete,
     };
   }
 
   /**
    * Scans the logbook in the background, 31 days at a time, and returns at
    * once; progress is read with `getHistory`. Without `from` it reads the next
-   * period of about six months and remembers how far it got, so a stop or a
-   * block loses nothing. Safe to run again: slots seen before are skipped and
+   * period back in time (newest first, at most what the hourly limit allows)
+   * and remembers how far back it got, so a stop or a block loses nothing. Safe to run again: slots seen before are skipped and
    * the logbook is never duplicated.
    */
   async startHistory(
@@ -851,8 +913,16 @@ export class WindoorSyncService {
       );
     }
 
-    const plan = this.planHistory(user, userId, from, to);
-    if (plan.calendar.length === 0) {
+    // Only as many days as the hourly limit still allows, so it does not stop halfway
+    const budget = from ? undefined : await this.historyDayBudget();
+    if (budget === 0) {
+      throw new HttpException(
+        'The hourly limit of requests to the tunnel is used up. Try again later in the hour',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const plan = this.planHistory(user, userId, from, to, budget);
+    if (plan.complete || plan.calendar.length === 0) {
       throw new BadRequestException(
         plan.explicit
           ? '"from" is in the future'
@@ -860,11 +930,14 @@ export class WindoorSyncService {
       );
     }
 
+    // Newest range first: the recent flights show up first, and the progress
+    // moves back one complete range at a time
     const ranges: { from: string; to: string }[] = [];
-    for (let i = 0; i < plan.calendar.length; i += MAX_SYNC_DAYS) {
-      const chunk = plan.calendar.slice(i, i + MAX_SYNC_DAYS);
+    for (let i = plan.calendar.length; i > 0; i -= MAX_SYNC_DAYS) {
+      const chunk = plan.calendar.slice(Math.max(0, i - MAX_SYNC_DAYS), i);
       ranges.push({ from: chunk[0], to: chunk[chunk.length - 1] });
     }
+    if (plan.explicit) ranges.reverse();
 
     const status: SyncHistoryStatusDto = {
       running: true,
@@ -920,9 +993,9 @@ export class WindoorSyncService {
           status.skipped += result.skipped;
           status.failedDays += result.failedDays.length;
           if (contiguous && result.failedDays.length === 0 && !shouldStop()) {
-            await this.usersService.setWindoorHistoryScannedUntil(
+            await this.usersService.setWindoorHistoryScannedFrom(
               userId,
-              range.to,
+              range.from,
             );
           } else {
             contiguous = false;

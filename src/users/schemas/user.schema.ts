@@ -52,6 +52,14 @@ export class User {
   @Prop({ type: String })
   windoorHistoryScannedUntil?: string;
 
+  /**
+   * Oldest day (YYYY-MM-DD) the history scan has read back to, without gaps,
+   * since it started from the newest days. It goes back towards
+   * `windoorHistoryScannedUntil` (or the start of the logbook).
+   */
+  @Prop({ type: String })
+  windoorHistoryScannedFrom?: string;
+
   /** When the user last started a history scan; scans need a pause between them. */
   @Prop({ type: Date })
   windoorHistoryStartedAt?: Date;

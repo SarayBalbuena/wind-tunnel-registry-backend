@@ -104,6 +104,16 @@ export class UsersService implements OnModuleInit {
       .exec();
   }
 
+  /** Moves the backwards history scan progress to older days; it never goes forward. */
+  async setWindoorHistoryScannedFrom(
+    userId: string,
+    date: string,
+  ): Promise<void> {
+    await this.userModel
+      .updateOne({ _id: userId }, { $min: { windoorHistoryScannedFrom: date } })
+      .exec();
+  }
+
   /** Saves the profile and sync choices. An empty string clears a profile name. */
   async updateWindoorSettings(
     userId: string,
