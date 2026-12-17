@@ -1,0 +1,44 @@
+name: PR conventions
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  conventions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check title, body and branch
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: |
+          fail=0
+          err() { echo "::error::$1"; fail=1; }
+
+          # Title: [TYPE] - Summary (types may be stacked: [CHORE][FEAT] - ...)
+          if ! printf '%s' "$PR_TITLE" | grep -Eq '^(\[(FEAT|FIX|CHORE|REFACTOR|TEST)\])+ - [^ ].*[^.]$'; then
+            err "Title must look like '[FEAT] - Short summary' (FEAT, FIX, CHORE, REFACTOR, TEST; one space around '-'; no trailing period)."
+          fi
+
+          # Branch: <type>/<kebab-desc> (dependabot and release bots are exempt)
+          case "$PR_BRANCH" in
+            dependabot/*) ;;
+            *) printf '%s' "$PR_BRANCH" | grep -Eq '^(feat|fix|chore|refactor|test|docs)/[a-z0-9][a-z0-9._-]*$' \
+                 || err "Branch must be <type>/<kebab-desc> (feat, fix, chore, refactor, test, docs)." ;;
+          esac
+
+          # Body: follow .github/pull_request_template.md
+          case "$PR_BRANCH" in dependabot/*) exit "$fail" ;; esac
+          printf '%s' "$PR_BODY" | grep -q '## Context' || err "Body is missing the '## Context' section."
+          printf '%s' "$PR_BODY" | grep -q '## List of changes' || err "Body is missing the '## List of changes' section."
+          printf '%s' "$PR_BODY" | grep -q 'Fixes feature' && err "Remove the template placeholder 'Fixes feature' (and the '# Description' text)."
+          printf '%s' "$PR_BODY" | grep -q 'Please include a short summary' && err "Remove the template placeholder text 'Please include a short summary…'."
+          printf '%s' "$PR_BODY" | grep -Eq '^- +\[[xX]\] ' || err "Tick at least one box under '# Type of change'."
+
+          exit "$fail"
