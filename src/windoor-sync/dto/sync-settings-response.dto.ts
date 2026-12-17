@@ -73,6 +73,9 @@ export class SyncSettingsResponseDto {
   @ApiProperty()
   trustFirstName: boolean;
 
+  @ApiProperty()
+  ownOtherAccounts: boolean;
+
   @ApiProperty({ type: [ScheduleNameDto] })
   allowedNames: ScheduleNameDto[];
 

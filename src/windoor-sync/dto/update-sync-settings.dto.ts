@@ -102,4 +102,13 @@ export class UpdateSyncSettingsDto {
   @IsBoolean()
   @IsOptional()
   trustFirstName?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Other accounts under the same name are also mine: their sessions are imported without asking. Off by default: two people can share a name.',
+    default: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  ownOtherAccounts?: boolean;
 }

@@ -44,6 +44,10 @@ export class User {
   @Prop({ type: Boolean, default: false })
   windoorTrustFirstName?: boolean;
 
+  /** Other accounts under the same name are also the user's: no doubt about sharing it. */
+  @Prop({ type: Boolean, default: false })
+  windoorOwnOtherAccounts?: boolean;
+
   /** Last day (YYYY-MM-DD) up to which the history scan has read the tunnel without gaps. */
   @Prop({ type: String })
   windoorHistoryScannedUntil?: string;

@@ -114,6 +114,7 @@ export class UsersService implements OnModuleInit {
       windoorAliases?: string[];
       windoorWeekdays?: number[];
       windoorTrustFirstName?: boolean;
+      windoorOwnOtherAccounts?: boolean;
     },
   ): Promise<UserDocument | null> {
     const $set: Record<string, unknown> = {};
