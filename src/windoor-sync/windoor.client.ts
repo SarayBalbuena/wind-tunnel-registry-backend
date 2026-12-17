@@ -96,6 +96,14 @@ export class WindoorClient {
   }
 
   /** @param date YYYY-MM-DD */
+  /** Requests still allowed in the current hour, for everyone together. */
+  async remainingRequests(): Promise<number> {
+    return Math.max(
+      0,
+      this.maxRequestsPerHour() - (await this.budgetStore.used()),
+    );
+  }
+
   async fetchDay(date: string): Promise<string> {
     const base = this.config.get<string>('WINDOOR_BASE_URL');
     const token = this.config.get<string>('WINDOOR_TOKEN');
