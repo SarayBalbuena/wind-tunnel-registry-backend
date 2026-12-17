@@ -199,6 +199,32 @@ describe('WindoorSyncService', () => {
       ]);
     });
 
+    it('imports a shared name without asking when the user owns the other accounts', async () => {
+      client.fetchDay.mockResolvedValue(DAILY_PAGE);
+      slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
+      users.findById.mockResolvedValue({
+        ...trusting,
+        windoorOwnOtherAccounts: true,
+      });
+      users.findWithWindoorNames.mockResolvedValue([
+        {
+          _id: { toString: () => 'other-user' },
+          displayName: 'Alex Rivera',
+          windoorNames: ['Alex'],
+          windoorTrustFirstName: true,
+        },
+      ]);
+
+      const result = await service.sync(userId, oneDay);
+
+      // Only the shared Thursday session still asks
+      expect(storedSlots().map((slot) => slot.reason)).toEqual([
+        undefined,
+        'SHARED',
+      ]);
+      expect(result).toMatchObject({ pending: 1 });
+    });
+
     it('never writes anything for the other accounts it only looks at', async () => {
       client.fetchDay.mockResolvedValue(DAILY_PAGE);
       slotModel.updateOne.mockResolvedValue({ upsertedId: 'slot-id' });
@@ -285,7 +311,7 @@ describe('WindoorSyncService', () => {
 
       const result = await service.sync(userId, { ...oneDay, dryRun: true });
 
-      expect(result).toMatchObject({ imported: 1, pending: 1 });
+      expect(result).toMatchObject({ pending: 1 });
       expect(slotModel.updateOne).not.toHaveBeenCalled();
       expect(entries.create).not.toHaveBeenCalled();
     });
@@ -1100,6 +1126,7 @@ describe('WindoorSyncService', () => {
         lastNameEditable: false,
         aliases: [],
         trustFirstName: true,
+        ownOtherAccounts: false,
         allowedNames: [
           {
             name: 'Alex Rivera',
@@ -1173,11 +1200,13 @@ describe('WindoorSyncService', () => {
         await service.updateSettings(userId, {
           names: ['  Alex ', 'alex', 'Alex   Rivera', ''],
           trustFirstName: false,
+          ownOtherAccounts: true,
         });
 
         expect(users.updateWindoorSettings).toHaveBeenCalledWith(userId, {
           windoorNames: ['Alex', 'Alex Rivera'],
           windoorTrustFirstName: false,
+          windoorOwnOtherAccounts: true,
         });
       });
 

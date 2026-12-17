@@ -93,6 +93,8 @@ interface SyncTarget {
   userId: string;
   names: ScheduleName[];
   trustFirstName: boolean;
+  /** The user owns the other accounts under the same name: sharing it is not a doubt. */
+  ownOtherAccounts: boolean;
   /** The days this user flies; the server default when absent. */
   weekdays?: number[];
 }
@@ -104,6 +106,7 @@ const toTarget = (
   userId,
   names: selectedNames(nameSourceOf(user), user.windoorNames),
   trustFirstName: Boolean(user.windoorTrustFirstName),
+  ownOtherAccounts: Boolean(user.windoorOwnOtherAccounts),
   weekdays: sanitizeWeekdays(user.windoorWeekdays),
 });
 
@@ -191,6 +194,7 @@ export class WindoorSyncService {
       lastNameEditable: !account.lastName,
       aliases: user?.windoorAliases ?? [],
       trustFirstName: Boolean(user?.windoorTrustFirstName),
+      ownOtherAccounts: Boolean(user?.windoorOwnOtherAccounts),
       allowedNames: scheduleNamesFor(source),
       // Names that stopped being allowed are not reported
       names: selectedNames(source, user?.windoorNames).map(
@@ -299,6 +303,9 @@ export class WindoorSyncService {
       windoorNames: names,
       ...(dto.trustFirstName !== undefined && {
         windoorTrustFirstName: dto.trustFirstName,
+      }),
+      ...(dto.ownOtherAccounts !== undefined && {
+        windoorOwnOtherAccounts: dto.ownOtherAccounts,
       }),
     });
     return this.buildSettings(updated, await this.client.blockedUntil());
@@ -467,10 +474,12 @@ export class WindoorSyncService {
             return match ? [{ target, match }] : [];
           });
 
-          // Two accounts under the same name: neither can be sure it is theirs
-          const sharedWithOthers = found.length > 1;
           for (const { target, match } of found) {
             if (!dayTargets.includes(target)) continue;
+            // Two accounts under the same name: neither can be sure it is
+            // theirs, unless the user says the other accounts are also theirs
+            const sharedWithOthers =
+              found.length > 1 && !target.ownOtherAccounts;
             await this.processSlot(
               target.userId,
               slot,
