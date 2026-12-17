@@ -33,6 +33,13 @@ export class SyncHistoryEstimateDto {
   scannedUntil?: string;
 
   @ApiPropertyOptional({
+    example: '2026-06-15',
+    description:
+      'Scans go from the newest days backwards: everything from this day to the first scan has been read without gaps',
+  })
+  scannedFrom?: string;
+
+  @ApiPropertyOptional({
     example: '2026-12-15T18:30:00.000Z',
     description:
       'Set while a pause between scans is running: the next scan can start at this moment',
