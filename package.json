@@ -36,7 +36,7 @@
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
     "mongoose": "^9.13.6",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^11.4.1",
     "passport": "^0.7.0",
     "passport-custom": "^1.2.1",
     "passport-google-oauth20": "^2.0.0",
